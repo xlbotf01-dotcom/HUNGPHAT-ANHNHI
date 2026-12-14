@@ -158,7 +158,7 @@ export const defaultWeddingConfig: WeddingConfig = {
     "title": "Xác nhận tham dự",
     "description": "Vui lòng xác nhận tham dự để chúng mình chuẩn bị lễ cưới được thuận lợi và trọn vẹn nhất.",
     "infoCardTitle": "Thông Tin Chung Vui",
-    "photoUrl": "/images/hero_wedding_couple_1793182915577.jpg",
+    "photoUrl": "/images/doi-22-ab17ede5.jpg",
     "photoCaption": "Rất hân hạnh được đón tiếp Quý khách",
     "formTitle": "Phiếu Phản Hồi Tham Dự",
     "buttonText": "Gửi xác nhận tham dự",
@@ -178,7 +178,7 @@ export const defaultWeddingConfig: WeddingConfig = {
     "thankYouMessage": "“Cảm ơn bạn đã luôn là một phần thật đẹp trong chặng đường trưởng thành và tình yêu của chúng mình. Sự hiện diện và lời chúc phúc của bạn trong ngày trọng đại hôm nay chính là món quà ý nghĩa nhất. Chúng mình rất mong được cùng bạn sẻ chia và lưu giữ những khoảnh khắc hạnh phúc trọn vẹn này!”",
     "notes": [
       "Bãi đỗ xe ô tô & xe máy an ninh, miễn phí tại tư gia",
-      "Photobooth chụp ảnh mở cửa từ 11:00 đón tiếp quan khách"
+      "Photo chụp ảnh mở cửa từ 11:00 đón tiếp quan khách"
     ]
   },
   "wishes": {
