@@ -112,8 +112,8 @@ export const defaultWeddingConfig: WeddingConfig = {
   },
   "portraits": {
     "enabled": true,
-    "groomImageUrl": "/assets/groom-r9QlDkxI.jpg",
-    "brideImageUrl": "/assets/bride-C0JeWkiv.jpg",
+    "groomImageUrl": "/images/1797076398943-6321059199277782030-632105-c73fa07b.jpg",
+    "brideImageUrl": "/images/1797076398983-6321059199277782030-632105-0191e0a3.jpg",
     "groomAlt": "Chú rể Văn Hùng Phát",
     "brideAlt": "Cô dâu Nguyễn Huỳnh Anh Nhi",
     "floralImageUrl": "/assets/floral-sprig-BhEAsx2y.png",
