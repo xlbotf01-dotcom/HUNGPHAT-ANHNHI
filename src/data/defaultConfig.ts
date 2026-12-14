@@ -141,7 +141,7 @@ export const defaultWeddingConfig: WeddingConfig = {
   "gallery": {
     "enabled": true,
     "heading": "Hẹn một đời bình an, cùng nhau đi qua năm tháng",
-    "backdropUrl": "/images/hero_wedding_couple_1793182915577.jpg",
+    "backdropUrl": "/images/1797076349597-6321059199277782030-632105-fae278b8.jpg",
     "items": [
       {
         "id": "g1",
