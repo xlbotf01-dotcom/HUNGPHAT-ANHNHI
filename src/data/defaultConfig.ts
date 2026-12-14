@@ -211,18 +211,18 @@ export const defaultWeddingConfig: WeddingConfig = {
     "subtitle": "Sự hiện diện của bạn là niềm vinh hạnh của chúng mình. Nếu không thể đến tham dự, bạn có thể gửi quà mừng chúc phúc qua tài khoản bên dưới:",
     "cardBadge": "Mừng Cưới Đôi Uyên Ương",
     "groom": {
-      "enabled": true,
-      "bankName": "Vietcombank",
-      "accountNumber": "1029384756",
-      "accountHolder": "VAN HUNG PHAT",
+      "enabled": false,
+      "bankName": "MB BANK",
+      "accountNumber": "0865693402",
+      "accountHolder": "NGUYEN HUYNH ",
       "qrImageUrl": "https://img.vietqr.io/image/VCB-1029384756-compact2.png?amount=0&addInfo=Mung%20Cuoi%20Hung%20Phat%20Anh%20Nhi&accountName=VAN%20HUNG%20PHAT"
     },
     "bride": {
-      "enabled": false,
+      "enabled": true,
       "bankName": "MB Bank",
-      "accountNumber": "9876543210",
+      "accountNumber": "0865693402",
       "accountHolder": "NGUYEN HUYNH ANH NHI",
-      "qrImageUrl": ""
+      "qrImageUrl": "/images/mb-0865693402-compact-1-d721dbb9.png"
     }
   },
   "closing": {
