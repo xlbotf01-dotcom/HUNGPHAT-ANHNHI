@@ -16,6 +16,53 @@ import { MusicPlayer, MusicPlayerHandle } from './components/MusicPlayer';
 import { AdminLogin } from './admin/AdminLogin';
 import { AdminDashboard } from './admin/AdminDashboard';
 
+function mergeWeddingConfig(stored: Partial<WeddingConfig> | null): WeddingConfig {
+  if (!stored) return defaultWeddingConfig;
+  return {
+    ...defaultWeddingConfig,
+    ...stored,
+    couple: { ...defaultWeddingConfig.couple, ...(stored.couple || {}) },
+    cover: { ...defaultWeddingConfig.cover, ...(stored.cover || {}) },
+    hero: { ...defaultWeddingConfig.hero, ...(stored.hero || {}) },
+    loveStory: {
+      ...(defaultWeddingConfig.loveStory || { enabled: true, title: '', subtitle: '', items: [] }),
+      ...(stored.loveStory || {}),
+    },
+    families: { ...defaultWeddingConfig.families, ...(stored.families || {}) },
+    timeline: { ...defaultWeddingConfig.timeline, ...(stored.timeline || {}) },
+    portraits: { ...defaultWeddingConfig.portraits, ...(stored.portraits || {}) },
+    venue: { ...defaultWeddingConfig.venue, ...(stored.venue || {}) },
+    countdown: { ...defaultWeddingConfig.countdown, ...(stored.countdown || {}) },
+    calendar: { ...defaultWeddingConfig.calendar, ...(stored.calendar || {}) },
+    gallery: { ...defaultWeddingConfig.gallery, ...(stored.gallery || {}) },
+    rsvp: { ...defaultWeddingConfig.rsvp, ...(stored.rsvp || {}) },
+    wishes: { ...defaultWeddingConfig.wishes, ...(stored.wishes || {}) },
+    banking: {
+      ...defaultWeddingConfig.banking,
+      ...(stored.banking || {}),
+      groom: { ...defaultWeddingConfig.banking.groom, ...(stored.banking?.groom || {}) },
+      bride: { ...defaultWeddingConfig.banking.bride, ...(stored.banking?.bride || {}) },
+    },
+    closing: { ...defaultWeddingConfig.closing, ...(stored.closing || {}) },
+    music: { ...defaultWeddingConfig.music, ...(stored.music || {}) },
+    seo: { ...defaultWeddingConfig.seo, ...(stored.seo || {}) },
+  };
+}
+
+function applySeoMeta(seo?: WeddingConfig['seo']) {
+  if (!seo) return;
+  if (seo.pageTitle) document.title = seo.pageTitle;
+  const setMeta = (selector: string, content?: string) => {
+    if (!content) return;
+    const el = document.querySelector<HTMLMetaElement>(selector);
+    if (el) el.content = content;
+  };
+  setMeta('meta[name="description"]', seo.metaDescription);
+  setMeta('meta[property="og:title"]', seo.socialTitle || seo.pageTitle);
+  setMeta('meta[property="og:description"]', seo.socialDescription || seo.metaDescription);
+  setMeta('meta[property="og:image"]', seo.socialImageUrl);
+}
+
 export function App() {
   const [config, setConfig] = useState<WeddingConfig>(defaultWeddingConfig);
   const [loading, setLoading] = useState(true);
@@ -76,8 +123,9 @@ export function App() {
       if (cached) {
         const parsed = JSON.parse(cached);
         if (parsed.couple && parsed.cover) {
-          setConfig(parsed);
-          if (parsed.seo?.pageTitle) document.title = parsed.seo.pageTitle;
+          const mergedCache = mergeWeddingConfig(parsed);
+          setConfig(mergedCache);
+          applySeoMeta(mergedCache.seo);
         }
       }
     } catch {}
@@ -87,13 +135,10 @@ export function App() {
       const res = await fetch('/api/config');
       if (res.ok) {
         const data = await res.json();
-        setConfig(data);
-        localStorage.setItem('wedding_config_cached', JSON.stringify(data));
-
-        // Update document title and OG meta dynamically
-        if (data.seo?.pageTitle) {
-          document.title = data.seo.pageTitle;
-        }
+        const merged = mergeWeddingConfig(data);
+        setConfig(merged);
+        localStorage.setItem('wedding_config_cached', JSON.stringify(merged));
+        applySeoMeta(merged.seo);
       }
     } catch (err) {
       console.warn('Could not load remote config, using defaults:', err);

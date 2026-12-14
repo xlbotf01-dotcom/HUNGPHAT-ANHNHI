@@ -12,11 +12,18 @@ export const BankingSection: React.FC<BankingSectionProps> = ({ config }) => {
 
   if (!banking || !banking.enabled) return null;
 
-  // As requested by user: "1 Mã QR thôi." (Only 1 QR code!)
-  const account = banking.groom || banking.bride;
+  // Chọn tài khoản đang được bật hiển thị (1 Mã QR)
+  const account = banking.groom?.enabled
+    ? banking.groom
+    : banking.bride?.enabled
+    ? banking.bride
+    : banking.groom || banking.bride;
   const bankName = account.bankName || 'Vietcombank';
   const accountNumber = account.accountNumber || '1029384756';
-  const accountHolder = account.accountHolder || couple.groomFullName || 'VĂN HÙNG PHÁT';
+  const accountHolder =
+    account.accountHolder ||
+    (banking.bride?.enabled && !banking.groom?.enabled ? couple.brideFullName : couple.groomFullName) ||
+    'VĂN HÙNG PHÁT';
   const qrUrl = account.qrImageUrl || `https://img.vietqr.io/image/VCB-${accountNumber}-compact2.png?amount=0&addInfo=Mung%20Cuoi%20Hung%20Phat%20Anh%20Nhi&accountName=${encodeURIComponent(accountHolder)}`;
 
   const copyToClipboard = () => {
@@ -55,7 +62,7 @@ export const BankingSection: React.FC<BankingSectionProps> = ({ config }) => {
           {/* Top golden ribbon */}
           <div className="flex items-center justify-center gap-2 mb-4 text-[#e7c988] text-xs font-['Tahoma',sans-serif] uppercase font-bold tracking-widest">
             <Heart className="w-3.5 h-3.5 fill-current text-[#e7c988]" />
-            <span>Mừng Cưới Đôi Uyên Ương</span>
+            <span>{banking.cardBadge || 'Mừng Cưới Đôi Uyên Ương'}</span>
             <Heart className="w-3.5 h-3.5 fill-current text-[#e7c988]" />
           </div>
 

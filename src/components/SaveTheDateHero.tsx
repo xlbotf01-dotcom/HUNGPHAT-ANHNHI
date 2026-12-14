@@ -6,7 +6,7 @@ interface SaveTheDateHeroProps {
 }
 
 export const SaveTheDateHero: React.FC<SaveTheDateHeroProps> = ({ config }) => {
-  const { hero, couple } = config;
+  const { hero, couple, cover } = config;
 
   if (!hero.enabled) return null;
 
@@ -16,7 +16,7 @@ export const SaveTheDateHero: React.FC<SaveTheDateHeroProps> = ({ config }) => {
         month: '2-digit',
         year: 'numeric',
       }).replace(/\//g, '.')
-    : '28.09.2026';
+    : '26.12.2026';
 
   return (
     <section className="hero-section" aria-labelledby="couple-names">
@@ -54,8 +54,8 @@ export const SaveTheDateHero: React.FC<SaveTheDateHeroProps> = ({ config }) => {
       />
 
       <div className="hero-ribbon">
-        <span className="hero-happiness" aria-hidden="true">囍</span>
-        <strong className="hero-ceremony-label font-['Tahoma',sans-serif] uppercase tracking-wider">{hero.ceremonyLabel || 'Lễ tân hôn'}</strong>
+        <span className="hero-happiness" aria-hidden="true">{hero.sealText || cover.sealText || '囍'}</span>
+        <strong className="hero-ceremony-label font-['Tahoma',sans-serif] uppercase tracking-wider">{hero.ceremonyLabel || 'Lễ vu quy'}</strong>
       </div>
 
       <p className="hero-blessing">{hero.blessingQuote}</p>

@@ -1,10 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { WeddingConfig } from '../types/wedding';
-import { MapPin, Navigation, Calendar, Heart, ExternalLink } from 'lucide-react';
+import { MapPin, Navigation, Calendar, ExternalLink } from 'lucide-react';
+import {
+  normalizeMapEmbedUrl,
+  normalizeDirectionsUrl,
+  buildFallbackDirectionsUrl,
+} from '../utils/googleMaps';
 
 interface VenueSectionProps {
   config: WeddingConfig;
 }
+
+const DEFAULT_MAP_EMBED =
+  'https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d568.3024387165298!2d107.37383280502632!3d10.91239655063114!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x31745500058d1199%3A0x5971dd6bed90b89d!2zRMOgbiBOaOG6oWMgTmd1eeG7hW4gUXVhbmc!5e0!3m2!1svi!2s!4v1797213536276!5m2!1svi!2s';
 
 export const VenueSection: React.FC<VenueSectionProps> = ({ config }) => {
   const { venue, couple, countdown, calendar } = config;
@@ -66,11 +74,12 @@ export const VenueSection: React.FC<VenueSectionProps> = ({ config }) => {
 
   if (!venue.enabled) return null;
 
-  // Calendar calculations
-  const weddingDate = new Date(couple.weddingDate);
-  const targetYear = !isNaN(weddingDate.getTime()) ? weddingDate.getFullYear() : 2026;
-  const targetMonth = !isNaN(weddingDate.getTime()) ? weddingDate.getMonth() : 11; // 0-indexed (Dec = 11)
-  const targetDay = !isNaN(weddingDate.getTime()) ? weddingDate.getDate() : 26;
+  // Parse YYYY-MM-DD locally without UTC timezone day-shift
+  const dateParts = (couple.weddingDate || '').split('-').map(Number);
+  const hasValidParts = dateParts.length === 3 && dateParts.every((n) => !isNaN(n) && n > 0);
+  const targetYear = hasValidParts ? dateParts[0] : 2026;
+  const targetMonth = hasValidParts ? dateParts[1] - 1 : 11; // 0-indexed (Dec = 11)
+  const targetDay = hasValidParts ? dateParts[2] : 26;
 
   // First day of month (0 = Sunday, 1 = Monday, ...)
   const firstDayWeekday = new Date(targetYear, targetMonth, 1).getDay();
@@ -78,6 +87,12 @@ export const VenueSection: React.FC<VenueSectionProps> = ({ config }) => {
 
   const emptyCells = Array.from({ length: firstDayWeekday });
   const dayNumbers = Array.from({ length: daysInMonth }, (_, i) => i + 1);
+
+  const safeMapEmbed = normalizeMapEmbedUrl(venue.mapEmbedUrl) || DEFAULT_MAP_EMBED;
+  const safeDirectionsUrl =
+    normalizeDirectionsUrl(venue.directionsUrl) ||
+    buildFallbackDirectionsUrl(safeMapEmbed, venue.venueAddress);
+  const portraitSrc = venue.couplePortraitUrl || '/images/story_wedding_prewedding_1793182916346.jpg';
 
   return (
     <section className="address-section relative py-16 px-4 md:px-8 bg-[#fffaf5] text-[#421212] overflow-hidden" aria-labelledby="address-title">
@@ -95,10 +110,14 @@ export const VenueSection: React.FC<VenueSectionProps> = ({ config }) => {
           <img
             alt={`${couple.groomDisplayName} và ${couple.brideDisplayName} trong ảnh cưới`}
             loading="lazy"
-            src={venue.couplePortraitUrl || '/src/assets/images/story_wedding_prewedding_1793182916346.jpg'}
+            src={portraitSrc}
             className="w-full h-full object-cover"
             onError={(e) => {
-              (e.target as HTMLImageElement).src = '/src/assets/images/story_wedding_prewedding_1793182916346.jpg';
+              const img = e.target as HTMLImageElement;
+              if (!img.dataset.fallbackApplied) {
+                img.dataset.fallbackApplied = '1';
+                img.src = '/images/story_wedding_prewedding_1793182916346.jpg';
+              }
             }}
           />
         </figure>
@@ -129,17 +148,17 @@ export const VenueSection: React.FC<VenueSectionProps> = ({ config }) => {
               <div className="flex items-center justify-between px-3 py-2 bg-[#fffaf5] border-b border-[#c79a55]/30 rounded-t-2xl mb-2 text-xs">
                 <div className="flex items-center gap-1.5 text-[#710001] font-['Tahoma',sans-serif] font-bold">
                   <MapPin className="w-3.5 h-3.5" />
-                  <span>Bản Đồ Chỉ Đường: Tư gia nhà gái</span>
+                  <span>{venue.mapCardTitle || `Bản Đồ Chỉ Đường: ${venue.venueName || 'Tư gia nhà gái'}`}</span>
                 </div>
                 <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-['Be_Vietnam_Pro',sans-serif] font-medium">
-                  Xuân Lộc, Đồng Nai
+                  {venue.mapBadgeText || 'Xuân Lộc, Đồng Nai'}
                 </span>
               </div>
 
               {/* Map iFrame */}
               <div className="w-full h-72 sm:h-80 rounded-2xl overflow-hidden border border-[#c79a55]/20 bg-neutral-100 relative">
                 <iframe
-                  src={venue.mapEmbedUrl || 'https://maps.google.com/maps?q=Ấp+Việt+Kiều,+Xuân+Lộc,+Đồng+Nai&t=&z=15&ie=UTF8&iwloc=&output=embed'}
+                  src={safeMapEmbed}
                   title="Bản đồ địa điểm tiệc cưới"
                   loading="lazy"
                   referrerPolicy="no-referrer-when-downgrade"
@@ -149,16 +168,16 @@ export const VenueSection: React.FC<VenueSectionProps> = ({ config }) => {
               </div>
 
               {/* Direct Directions Button */}
-              {venue.directionsUrl && (
+              {safeDirectionsUrl && (
                 <div className="mt-2.5 pt-2 border-t border-[#c79a55]/20 flex justify-center">
                   <a
-                    href={venue.directionsUrl}
+                    href={safeDirectionsUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 bg-[#710001] hover:bg-[#8e1012] border border-[#e7c988] text-white text-xs font-['Tahoma',sans-serif] uppercase tracking-wider font-bold rounded-xl transition-all shadow-md active:scale-95"
                   >
                     <Navigation className="w-3.5 h-3.5 text-[#e7c988]" />
-                    <span>Mở Chỉ Đường Trên Google Maps</span>
+                    <span>{venue.directionsButtonText || 'Mở Chỉ Đường Trên Google Maps'}</span>
                     <ExternalLink className="w-3 h-3 opacity-75" />
                   </a>
                 </div>
@@ -206,7 +225,7 @@ export const VenueSection: React.FC<VenueSectionProps> = ({ config }) => {
           <div className="max-w-md mx-auto my-6 p-4 rounded-2xl bg-white border border-[#c79a55]/40 shadow-sm text-center">
             <div className="flex items-center justify-center gap-2 mb-3 text-xs font-['Tahoma',sans-serif] font-bold uppercase tracking-wider text-[#710001]">
               <Calendar className="w-4 h-4 text-[#c79a55]" />
-              <span>Tháng 12 Năm 2026</span>
+              <span>Tháng {targetMonth + 1} Năm {targetYear}</span>
             </div>
 
             <div className="grid grid-cols-7 gap-1 text-xs font-['Be_Vietnam_Pro',sans-serif]">
@@ -242,3 +261,4 @@ export const VenueSection: React.FC<VenueSectionProps> = ({ config }) => {
     </section>
   );
 };
+

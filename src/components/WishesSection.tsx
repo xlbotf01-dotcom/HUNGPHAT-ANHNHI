@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import confetti from 'canvas-confetti';
 import { WeddingConfig, WeddingWish } from '../types/wedding';
 import { defaultWeddingWishes } from '../data/defaultWishes';
-import { Heart, Send, MessageSquareQuote } from 'lucide-react';
+import { Send, MessageSquareQuote, Clock } from 'lucide-react';
 
 interface WishesSectionProps {
   config: WeddingConfig;
@@ -10,63 +10,55 @@ interface WishesSectionProps {
 
 const LOCAL_STORAGE_WISHES_KEY = 'wedding_submitted_wishes';
 
-function getStoredLocalWishes(): WeddingWish[] {
-  try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_WISHES_KEY);
-    if (raw) return JSON.parse(raw);
-  } catch {}
-  return [];
-}
-
-function mergeWishes(remote: WeddingWish[], local: WeddingWish[], defaults: WeddingWish[]): WeddingWish[] {
-  const map = new Map<string, WeddingWish>();
-  // 1. Thêm defaults
-  defaults.forEach((w) => map.set(w.id, w));
-  // 2. Thêm remote
-  remote.forEach((w) => map.set(w.id, w));
-  // 3. Thêm local
-  local.forEach((w) => map.set(w.id, w));
-
-  return Array.from(map.values()).sort(
-    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-  );
-}
-
 export const WishesSection: React.FC<WishesSectionProps> = ({ config }) => {
   const { wishes: wishesConfig } = config;
+  const requireApproval = wishesConfig.requireApproval ?? true;
 
-  // Khởi tạo ngay với defaultWeddingWishes và local storage để hiển thị tức thì, không giật lag
-  const [wishesList, setWishesList] = useState<WeddingWish[]>(() => {
-    return mergeWishes([], getStoredLocalWishes(), defaultWeddingWishes);
-  });
+  // Khởi tạo với các lời chúc đã duyệt trong defaultWeddingWishes, sau đó đồng bộ từ máy chủ
+  const [wishesList, setWishesList] = useState<WeddingWish[]>(() =>
+    defaultWeddingWishes.filter((w) => w.status === 'approved')
+  );
   const [modalOpen, setModalOpen] = useState(false);
   const [senderName, setSenderName] = useState('');
   const [message, setMessage] = useState('');
   const [honeypot, setHoneypot] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [statusMsg, setStatusMsg] = useState<{
+    type: 'success' | 'pending' | 'error';
+    text: string;
+  } | null>(null);
 
   const fetchWishes = async () => {
     try {
       const res = await fetch('/api/wishes');
       if (res.ok) {
         const data: WeddingWish[] = await res.json();
-        const local = getStoredLocalWishes();
-        const merged = mergeWishes(data, local, defaultWeddingWishes);
-        setWishesList(merged);
+        // Khử trùng lặp theo ID và sắp xếp mới nhất lên đầu
+        const uniqueMap = new Map<string, WeddingWish>();
+        data.forEach((w) => {
+          if (w && w.id) uniqueMap.set(w.id, w);
+        });
+        const sorted = Array.from(uniqueMap.values()).sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+        setWishesList(sorted);
       }
     } catch {
-      // Graceful fallback to default + local wishes
-      const local = getStoredLocalWishes();
-      setWishesList(mergeWishes([], local, defaultWeddingWishes));
+      // Dự phòng nếu mất mạng
+      setWishesList(defaultWeddingWishes.filter((w) => w.status === 'approved'));
     }
   };
 
   useEffect(() => {
+    // Dọn dẹp cache cũ gây lặp lời chúc từ phiên bản trước
+    try {
+      localStorage.removeItem(LOCAL_STORAGE_WISHES_KEY);
+    } catch {}
+
     if (wishesConfig.enabled) {
       fetchWishes();
     }
-  }, [wishesConfig.enabled]);
+  }, [wishesConfig.enabled, requireApproval]);
 
   if (!wishesConfig.enabled) return null;
 
@@ -79,22 +71,6 @@ export const WishesSection: React.FC<WishesSectionProps> = ({ config }) => {
 
     setSubmitting(true);
     setStatusMsg(null);
-
-    const clientWish: WeddingWish = {
-      id: 'wish-local-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-      senderName: senderName.trim().slice(0, 80),
-      message: message.trim().slice(0, 500),
-      status: 'approved',
-      createdAt: new Date().toISOString(),
-    };
-
-    // Lưu ngay vào localStorage phía client để không bao giờ bị mất khi tải lại trang
-    try {
-      const currentLocals = getStoredLocalWishes();
-      currentLocals.unshift(clientWish);
-      localStorage.setItem(LOCAL_STORAGE_WISHES_KEY, JSON.stringify(currentLocals.slice(0, 30)));
-      setWishesList((prev) => [clientWish, ...prev.filter((w) => w.id !== clientWish.id)]);
-    } catch {}
 
     try {
       const res = await fetch('/api/wishes', {
@@ -112,7 +88,15 @@ export const WishesSection: React.FC<WishesSectionProps> = ({ config }) => {
         throw new Error(data.error || 'Lỗi gửi lời chúc.');
       }
 
-      setStatusMsg({ type: 'success', text: data.message });
+      const isPending = data.wish?.status === 'pending' || data.requireApproval;
+      setStatusMsg({
+        type: isPending ? 'pending' : 'success',
+        text:
+          data.message ||
+          (isPending
+            ? 'Lời chúc của bạn đã được gửi và đang chờ cô dâu chú rể duyệt trước khi hiển thị!'
+            : 'Cảm ơn lời chúc ngọt ngào của bạn dành cho cô dâu chú rể!'),
+      });
       setSenderName('');
       setMessage('');
 
@@ -123,20 +107,20 @@ export const WishesSection: React.FC<WishesSectionProps> = ({ config }) => {
         colors: ['#c79a55', '#e7c988', '#fff0e7'],
       });
 
-      fetchWishes();
+      // Chỉ cập nhật danh sách ngay nếu không bắt buộc duyệt (khi wish đã approved)
+      if (!isPending && data.wish && data.wish.status === 'approved') {
+        setWishesList((prev) => {
+          const filtered = prev.filter((w) => w.id !== data.wish.id);
+          return [data.wish, ...filtered];
+        });
+      }
     } catch (err: unknown) {
-      // Dù API mạng có chậm hoặc lỗi serverless, lời chúc vẫn đã lưu vào client và hiển thị
-      setStatusMsg({
-        type: 'success',
-        text: 'Lời chúc yêu thương của bạn đã được lưu lại thành công! Cảm ơn bạn rất nhiều.',
-      });
-      setSenderName('');
-      setMessage('');
+      const errText = err instanceof Error ? err.message : 'Không thể gửi lời chúc lúc này. Vui lòng thử lại.';
+      setStatusMsg({ type: 'error', text: errText });
     } finally {
       setSubmitting(false);
     }
   };
-
 
   return (
     <div className="wishes-wrapper relative py-8 px-4 text-center">
@@ -159,14 +143,15 @@ export const WishesSection: React.FC<WishesSectionProps> = ({ config }) => {
         </svg>
 
         <p>
-          Gửi lời chúc tới<span>cô dâu chú rể</span>
+          {wishesConfig.title || 'Gửi lời chúc tới'}
+          <span>{wishesConfig.subtitle || 'cô dâu chú rể'}</span>
         </p>
 
         <button
           type="button"
-          className="mt-3 px-5 py-2 text-xs uppercase tracking-wider font-medium text-[#fff0e7] bg-[#710001] border border-[#c79a55] hover:bg-[#8e1012] transition-colors rounded-none"
+          className="mt-3 px-5 py-2 text-xs uppercase tracking-wider font-medium text-[#fff0e7] bg-[#710001] border border-[#c79a55] hover:bg-[#8e1012] transition-colors rounded-none cursor-pointer"
         >
-          Nhấn vào đây để viết lời chúc
+          {wishesConfig.buttonText || 'Nhấn vào đây để viết lời chúc'}
         </button>
       </div>
 
@@ -175,8 +160,8 @@ export const WishesSection: React.FC<WishesSectionProps> = ({ config }) => {
         <div className="max-w-xl mx-auto mt-10 text-left">
           <div className="flex items-center gap-2 mb-4 justify-center">
             <MessageSquareQuote className="w-5 h-5 text-[#c79a55]" />
-            <h3 className="font-['Tahoma',sans-serif] text-[#710001] text-xl font-bold uppercase tracking-wider">
-              Sổ Lời Chúc Yêu Thương
+            <h3 className="font-['Tahoma',sans-serif] text-[#e7c988] text-xl font-bold uppercase tracking-wider">
+              {wishesConfig.bookTitle || 'Sổ Lời Chúc Yêu Thương'}
             </h3>
           </div>
 
@@ -225,18 +210,26 @@ export const WishesSection: React.FC<WishesSectionProps> = ({ config }) => {
               <span>&times;</span>
             </button>
 
-            <p className="wish-modal-kicker">Gửi trọn yêu thương</p>
-            <h2 className="wish-modal-title">Sổ Lời Chúc Cưới</h2>
+            <p className="wish-modal-kicker">{wishesConfig.modalKicker || 'Gửi trọn yêu thương'}</p>
+            <h2 className="wish-modal-title">{wishesConfig.modalTitle || 'Sổ Lời Chúc Cưới'}</h2>
 
             {statusMsg && (
               <div
-                className={`p-3 text-xs mb-4 text-center ${
-                  statusMsg.type === 'success'
+                className={`p-3 text-xs mb-4 text-center rounded ${
+                  statusMsg.type === 'pending'
+                    ? 'bg-amber-50 text-amber-900 border border-amber-300'
+                    : statusMsg.type === 'success'
                     ? 'bg-emerald-50 text-emerald-800 border border-emerald-300'
                     : 'bg-rose-50 text-rose-800 border border-rose-300'
                 }`}
               >
-                {statusMsg.text}
+                {statusMsg.type === 'pending' && (
+                  <div className="flex items-center justify-center gap-1.5 font-semibold mb-1 text-amber-800">
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>Đã gửi — Đang chờ duyệt hiển thị</span>
+                  </div>
+                )}
+                <span>{statusMsg.text}</span>
               </div>
             )}
 

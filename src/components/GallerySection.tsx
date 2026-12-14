@@ -59,10 +59,14 @@ export const GallerySection: React.FC<GallerySectionProps> = ({ config }) => {
       </div>
 
       <h2 id="gallery-title" className="visually-hidden">
-        Ảnh kỷ niệm của cô dâu và chú rể
+        {gallery.heading || 'Hẹn một đời bình an, cùng nhau đi qua năm tháng'}
       </h2>
 
       <div className="gallery-collage">
+        <p className="text-[var(--oxblood)] font-['Dancing_Script',cursive] text-[2.35rem] leading-[1.15] text-center mb-[31px] mt-0 px-2">
+          {gallery.heading || 'Hẹn một đời bình an, cùng nhau đi qua năm tháng'}
+        </p>
+
         {primaryItem && (
           <figure
             className="gallery-board gallery-board-primary group cursor-pointer relative overflow-hidden"

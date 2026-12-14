@@ -3,21 +3,21 @@ import { VisitDataStore } from '../types/wedding';
 export const defaultWeddingVisits: VisitDataStore = {
   totalVisits: 1,
   byDate: {
-    [new Date().toISOString().slice(0, 10)]: 1,
+    '2026-12-13': 1,
   },
   byMonth: {
-    [new Date().toISOString().slice(0, 7)]: 1,
+    '2026-12': 1,
   },
   byYear: {
-    [new Date().toISOString().slice(0, 4)]: 1,
+    '2026': 1,
   },
   recentVisits: [
     {
       id: 'visit-init',
-      timestamp: new Date().toISOString(),
-      date: new Date().toISOString().slice(0, 10),
-      month: new Date().toISOString().slice(0, 7),
-      year: new Date().toISOString().slice(0, 4),
+      timestamp: '2026-12-13T00:00:00.000Z',
+      date: '2026-12-13',
+      month: '2026-12',
+      year: '2026',
       page: '/',
       device: 'desktop',
     },

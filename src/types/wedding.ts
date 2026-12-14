@@ -10,10 +10,13 @@ export interface WeddingConfig {
   };
   cover: {
     enabled: boolean;
+    topFlapLabel?: string;
     invitationLabel: string;
+    guestGreetingLabel?: string;
     guestGreeting: string;
     invitationMessage: string;
     coverButtonText: string;
+    coverHintText?: string;
     dragonPhoenixUrl: string;
     sealText: string;
   };
@@ -21,12 +24,14 @@ export interface WeddingConfig {
     enabled: boolean;
     toplineLabel: string;
     ceremonyLabel: string;
+    sealText?: string;
     blessingQuote: string;
     floralImageUrl: string;
     dragonImageUrl: string;
   };
   loveStory?: {
     enabled: boolean;
+    kicker?: string;
     title: string;
     subtitle: string;
     items: Array<{
@@ -39,16 +44,20 @@ export interface WeddingConfig {
   };
   families: {
     enabled: boolean;
+    topBadge?: string;
     heading: string;
     invitationSubtitle: string;
     guestName: string;
     sectionTitle: string;
+    representativeLabel?: string;
     groomFamilyHeading: string;
     groomParents: string[];
     groomAddress: string;
     brideFamilyHeading: string;
     brideParents: string[];
     brideAddress: string;
+    dividerText?: string;
+    ceremonyKicker?: string;
     ceremonyTitle: string;
     dayOfWeek: string;
     timeDescription: string;
@@ -74,6 +83,7 @@ export interface WeddingConfig {
     brideImageUrl: string;
     groomAlt?: string;
     brideAlt?: string;
+    floralImageUrl?: string;
     verse: string;
   };
   venue: {
@@ -81,6 +91,9 @@ export interface WeddingConfig {
     heading: string;
     venueName: string;
     venueAddress: string;
+    mapCardTitle?: string;
+    mapBadgeText?: string;
+    directionsButtonText?: string;
     directionsUrl: string;
     mapEmbedUrl: string;
     couplePortraitUrl: string;
@@ -94,6 +107,7 @@ export interface WeddingConfig {
   };
   gallery: {
     enabled: boolean;
+    heading?: string;
     backdropUrl: string;
     items: Array<{
       id: string;
@@ -105,9 +119,18 @@ export interface WeddingConfig {
   };
   rsvp: {
     enabled: boolean;
+    kicker?: string;
     title: string;
     description: string;
+    infoCardTitle?: string;
+    photoUrl?: string;
+    photoCaption?: string;
+    formTitle?: string;
     buttonText: string;
+    groomSideLabel?: string;
+    brideSideLabel?: string;
+    mutualSideLabel?: string;
+    quickWishes?: string[];
     allowDietary: boolean;
     allowGuestCount: boolean;
     thankYouTitle?: string;
@@ -117,12 +140,18 @@ export interface WeddingConfig {
   wishes: {
     enabled: boolean;
     title: string;
+    subtitle?: string;
+    buttonText?: string;
+    bookTitle?: string;
+    modalKicker?: string;
+    modalTitle?: string;
     requireApproval: boolean;
   };
   banking: {
     enabled: boolean;
     title: string;
     subtitle: string;
+    cardBadge?: string;
     groom: {
       enabled: boolean;
       bankName: string;
@@ -224,3 +253,14 @@ export interface VisitAnalyticsSummary {
   recentVisits: VisitRecord[];
 }
 
+export interface StorageStatusInfo {
+  isVercel: boolean;
+  files: string;
+  json: string;
+  hasRedis: boolean;
+  hasBlob: boolean;
+  hasGitHub: boolean;
+  githubRepo: string;
+  jsonBackend: string;
+  filesBackend: string;
+}

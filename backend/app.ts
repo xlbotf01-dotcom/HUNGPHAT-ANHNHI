@@ -7,6 +7,13 @@ import { defaultWeddingConfig } from '../src/data/defaultConfig.js';
 import { defaultWeddingWishes } from '../src/data/defaultWishes.js';
 import { defaultWeddingRsvps } from '../src/data/defaultRsvps.js';
 import { defaultWeddingVisits } from '../src/data/defaultVisits.js';
+import {
+  normalizeMapEmbedUrl,
+  normalizeDirectionsUrl,
+  extractIframeSrc,
+  extractCoordsFromGoogleMapsUrl,
+  isSafeHttpUrl,
+} from '../src/utils/googleMaps.js';
 import type {
   WeddingConfig,
   RSVPSubmission,
@@ -36,14 +43,78 @@ import {
   githubRepo,
 } from './storage.js';
 
-
 dotenv.config();
 
 const app = express();
 
-const JWT_SECRET = process.env.ADMIN_JWT_SECRET || 'wedding_hungphat_anhnhi_secret_key_2026';
+const JWT_SECRET =
+  process.env.ADMIN_JWT_SECRET ||
+  crypto
+    .createHash('sha256')
+    .update(`wedding_hungphat_anhnhi_${process.env.ADMIN_PASSWORD || 'wedding2026!admin'}`)
+    .digest('hex');
 
-// Stateless signed token cho môi trường Serverless (Vercel) không cần ghi đĩa/database
+// Helper: Định dạng ngày/tháng/năm theo múi giờ Việt Nam (UTC+7)
+function getVietnamDateParts(now = new Date()) {
+  const vnDate = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now); // YYYY-MM-DD
+  return {
+    today: vnDate,
+    thisMonth: vnDate.slice(0, 7),
+    thisYear: vnDate.slice(0, 4),
+  };
+}
+
+// Helper: Hợp nhất cấu hình đã lưu với mặc định để không bị thiếu các trường mới thêm
+function mergeWeddingConfig(stored: Partial<WeddingConfig> | null): WeddingConfig {
+  if (!stored) return defaultWeddingConfig;
+  return {
+    ...defaultWeddingConfig,
+    ...stored,
+    couple: { ...defaultWeddingConfig.couple, ...(stored.couple || {}) },
+    cover: { ...defaultWeddingConfig.cover, ...(stored.cover || {}) },
+    hero: { ...defaultWeddingConfig.hero, ...(stored.hero || {}) },
+    loveStory: {
+      ...(defaultWeddingConfig.loveStory || { enabled: true, title: '', subtitle: '', items: [] }),
+      ...(stored.loveStory || {}),
+    },
+    families: { ...defaultWeddingConfig.families, ...(stored.families || {}) },
+    timeline: { ...defaultWeddingConfig.timeline, ...(stored.timeline || {}) },
+    portraits: { ...defaultWeddingConfig.portraits, ...(stored.portraits || {}) },
+    venue: {
+      ...defaultWeddingConfig.venue,
+      ...(stored.venue || {}),
+      mapEmbedUrl:
+        stored.venue?.mapEmbedUrl !== undefined
+          ? normalizeMapEmbedUrl(stored.venue.mapEmbedUrl) || extractIframeSrc(stored.venue.mapEmbedUrl) || defaultWeddingConfig.venue.mapEmbedUrl
+          : defaultWeddingConfig.venue.mapEmbedUrl,
+      directionsUrl:
+        stored.venue?.directionsUrl !== undefined
+          ? normalizeDirectionsUrl(stored.venue.directionsUrl) || extractIframeSrc(stored.venue.directionsUrl) || defaultWeddingConfig.venue.directionsUrl
+          : defaultWeddingConfig.venue.directionsUrl,
+    },
+    countdown: { ...defaultWeddingConfig.countdown, ...(stored.countdown || {}) },
+    calendar: { ...defaultWeddingConfig.calendar, ...(stored.calendar || {}) },
+    gallery: { ...defaultWeddingConfig.gallery, ...(stored.gallery || {}) },
+    rsvp: { ...defaultWeddingConfig.rsvp, ...(stored.rsvp || {}) },
+    wishes: { ...defaultWeddingConfig.wishes, ...(stored.wishes || {}) },
+    banking: {
+      ...defaultWeddingConfig.banking,
+      ...(stored.banking || {}),
+      groom: { ...defaultWeddingConfig.banking.groom, ...(stored.banking?.groom || {}) },
+      bride: { ...defaultWeddingConfig.banking.bride, ...(stored.banking?.bride || {}) },
+    },
+    closing: { ...defaultWeddingConfig.closing, ...(stored.closing || {}) },
+    music: { ...defaultWeddingConfig.music, ...(stored.music || {}) },
+    seo: { ...defaultWeddingConfig.seo, ...(stored.seo || {}) },
+  };
+}
+
+// Stateless signed token cho môi trường Serverless (Vercel)
 function signSessionToken(username: string): { token: string; expiresAt: number } {
   const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000; // 7 ngày
   const payload = JSON.stringify({ u: username, exp: expiresAt });
@@ -69,7 +140,6 @@ function verifySessionToken(token: string): { valid: boolean; username?: string 
   }
 }
 
-// Helper to hash password
 function hashPassword(password: string, salt: string): string {
   return crypto.pbkdf2Sync(password, salt, 10000, 64, 'sha512').toString('hex');
 }
@@ -103,27 +173,24 @@ async function saveAuthData(data: AuthData) {
 }
 
 // ---------------- Config ----------------
-async function getConfig(): Promise<WeddingConfig> {
-  const stored = await readJSON<WeddingConfig | null>('wedding-config', null);
+async function getConfig(forceFresh = false): Promise<WeddingConfig> {
+  const stored = await readJSON<Partial<WeddingConfig> | null>('wedding-config', null, { forceFresh });
   if (!stored) {
     try {
       const dataFile = path.resolve(process.cwd(), 'data', 'wedding-config.json');
       if (fs.existsSync(dataFile)) {
         const parsed = JSON.parse(fs.readFileSync(dataFile, 'utf-8'));
-        return { ...defaultWeddingConfig, ...parsed };
+        return mergeWeddingConfig(parsed);
       }
     } catch {}
-    await writeJSON('wedding-config', defaultWeddingConfig);
     return defaultWeddingConfig;
   }
-  return { ...defaultWeddingConfig, ...stored };
+  return mergeWeddingConfig(stored);
 }
 
 async function saveConfig(config: WeddingConfig, explicitToken?: string) {
-  // 1. Ghi vào wedding-config.json qua lớp storage (Redis / /tmp / data / GitHub)
-  await writeJSON('wedding-config', config, explicitToken);
+  await writeJSON('wedding-config', config, explicitToken, 'Đồng bộ cấu hình thiệp cưới vào data/wedding-config.json');
 
-  // 2. Ghi đè vào src/data/defaultConfig.ts để code nguồn luôn mang theo cấu hình mới nhất vĩnh viễn
   const tsCode = `import { WeddingConfig } from '../types/wedding';\n\nexport const defaultWeddingConfig: WeddingConfig = ${JSON.stringify(config, null, 2)};\n`;
   await writeSourceFile(
     'src/data/defaultConfig.ts',
@@ -134,17 +201,20 @@ async function saveConfig(config: WeddingConfig, explicitToken?: string) {
 }
 
 // ---------------- RSVP ----------------
-async function getRSVPs(): Promise<RSVPSubmission[]> {
-  const stored = await readJSON<RSVPSubmission[] | null>('rsvp-submissions', null);
-  if (stored && Array.isArray(stored) && stored.length > 0) return stored;
+async function getRSVPs(forceFresh = false): Promise<RSVPSubmission[]> {
+  const stored = await readJSON<RSVPSubmission[] | null>('rsvp-submissions', null, { forceFresh });
+  if (stored && Array.isArray(stored)) return stored;
   return defaultWeddingRsvps;
 }
 
 async function saveRSVPs(rsvps: RSVPSubmission[], explicitToken?: string) {
-  // 1. Ghi JSON vào storage
-  await writeJSON('rsvp-submissions', rsvps, explicitToken);
+  await writeJSON(
+    'rsvp-submissions',
+    rsvps,
+    explicitToken,
+    'Cập nhật danh sách xác nhận tham dự (RSVP) [skip ci]'
+  );
 
-  // 2. Ghi đè trực tiếp vào src/data/defaultRsvps.ts
   const tsCode = `import { RSVPSubmission } from '../types/wedding';\n\nexport const defaultWeddingRsvps: RSVPSubmission[] = ${JSON.stringify(rsvps, null, 2)};\n`;
   await writeSourceFile(
     'src/data/defaultRsvps.ts',
@@ -155,17 +225,20 @@ async function saveRSVPs(rsvps: RSVPSubmission[], explicitToken?: string) {
 }
 
 // ---------------- Wishes ----------------
-async function getWishes(): Promise<WeddingWish[]> {
-  const stored = await readJSON<WeddingWish[] | null>('wedding-wishes', null);
-  if (stored && Array.isArray(stored) && stored.length > 0) return stored;
+async function getWishes(forceFresh = false): Promise<WeddingWish[]> {
+  const stored = await readJSON<WeddingWish[] | null>('wedding-wishes', null, { forceFresh });
+  if (stored && Array.isArray(stored)) return stored;
   return defaultWeddingWishes;
 }
 
 async function saveWishes(wishes: WeddingWish[], explicitToken?: string) {
-  // 1. Ghi JSON vào storage
-  await writeJSON('wedding-wishes', wishes, explicitToken);
+  await writeJSON(
+    'wedding-wishes',
+    wishes,
+    explicitToken,
+    'Cập nhật danh sách lời chúc yêu thương [skip ci]'
+  );
 
-  // 2. Ghi đè trực tiếp vào src/data/defaultWishes.ts
   const tsCode = `import { WeddingWish } from '../types/wedding';\n\nexport const defaultWeddingWishes: WeddingWish[] = ${JSON.stringify(wishes, null, 2)};\n`;
   await writeSourceFile(
     'src/data/defaultWishes.ts',
@@ -176,40 +249,51 @@ async function saveWishes(wishes: WeddingWish[], explicitToken?: string) {
 }
 
 // ---------------- Visits / Analytics ----------------
-async function getVisits(): Promise<VisitDataStore> {
-  const stored = await readJSON<VisitDataStore | null>('wedding-visits', null);
+async function getVisits(forceFresh = false): Promise<VisitDataStore> {
+  const stored = await readJSON<VisitDataStore | null>('wedding-visits', null, { forceFresh });
   if (stored && typeof stored.totalVisits === 'number') {
     return {
-      totalVisits: stored.totalVisits || 1,
+      totalVisits: stored.totalVisits || 0,
       byDate: stored.byDate || {},
       byMonth: stored.byMonth || {},
       byYear: stored.byYear || {},
       recentVisits: Array.isArray(stored.recentVisits) ? stored.recentVisits : [],
     };
   }
-  return defaultWeddingVisits;
+  return {
+    totalVisits: defaultWeddingVisits.totalVisits || 0,
+    byDate: { ...(defaultWeddingVisits.byDate || {}) },
+    byMonth: { ...(defaultWeddingVisits.byMonth || {}) },
+    byYear: { ...(defaultWeddingVisits.byYear || {}) },
+    recentVisits: [...(defaultWeddingVisits.recentVisits || [])],
+  };
 }
 
-// Debounce commit cho visits để không spam commit liên tục mỗi giây
-let visitCommitTimer: NodeJS.Timeout | null = null;
-
 async function saveVisits(visits: VisitDataStore, explicitToken?: string) {
-  // Luôn ghi JSON vào storage (/tmp, data, redis) tức thì
-  await writeJSON('wedding-visits', visits, explicitToken);
+  // Dùng [skip ci] để khi đồng bộ lượt truy cập lên GitHub không làm Vercel tự build lại liên tục
+  await writeJSON(
+    'wedding-visits',
+    visits,
+    explicitToken,
+    'Cập nhật thống kê lượt truy cập website [skip ci]'
+  );
 
-  // Ghi file nguồn với debounce 5 giây để gom nhóm lượt truy cập
-  if (visitCommitTimer) clearTimeout(visitCommitTimer);
-  visitCommitTimer = setTimeout(async () => {
-    try {
-      const tsCode = `import { VisitDataStore } from '../types/wedding';\n\nexport const defaultWeddingVisits: VisitDataStore = ${JSON.stringify(visits, null, 2)};\n`;
-      await writeSourceFile(
-        'src/data/defaultVisits.ts',
-        tsCode,
-        'Cập nhật thống kê lượt truy cập website vào source code',
-        explicitToken
-      );
-    } catch {}
-  }, 3000);
+  const tsCode = `import { VisitDataStore } from '../types/wedding';\n\nexport const defaultWeddingVisits: VisitDataStore = ${JSON.stringify(visits, null, 2)};\n`;
+  await writeSourceFile(
+    'src/data/defaultVisits.ts',
+    tsCode,
+    'Cập nhật thống kê lượt truy cập website vào source code [skip ci]',
+    explicitToken
+  );
+}
+
+// Lấy GitHub PAT tùy chọn từ header do Admin truyền khi đồng bộ thủ công trong phiên
+function getOptionalExplicitGitHubToken(req: Request): string | undefined {
+  const headerToken = req.headers['x-github-token'];
+  if (typeof headerToken === 'string' && headerToken.trim().length > 0) {
+    return headerToken.trim();
+  }
+  return undefined;
 }
 
 app.use(express.json({ limit: '5mb' }));
@@ -220,22 +304,27 @@ app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
+function resolveSafeFile(baseDir: string, fileName: string): string | null {
+  const resolved = path.resolve(baseDir, path.basename(fileName));
+  if (!resolved.startsWith(baseDir + path.sep)) return null;
+  return fs.existsSync(resolved) ? resolved : null;
+}
+
 // Phục vụ ảnh từ cả public/images, src/assets/images, uploads và /tmp với caching tối ưu
 app.get('/images/:file', (req: Request, res: Response, next: NextFunction) => {
-  const file = path.basename(req.params.file);
-  const candidates = [
-    path.join(PUBLIC_IMAGES_DIR, file),
-    path.join(SRC_IMAGES_DIR, file),
-    path.join(process.cwd(), 'dist', 'images', file),
-    path.join(TMP_IMAGES_DIR, file),
-    path.join(UPLOAD_DIR, file),
-    path.join(TMP_UPLOAD_DIR, file),
+  const dirs = [
+    PUBLIC_IMAGES_DIR,
+    SRC_IMAGES_DIR,
+    path.resolve(process.cwd(), 'dist', 'images'),
+    TMP_IMAGES_DIR,
+    UPLOAD_DIR,
+    TMP_UPLOAD_DIR,
   ];
-  for (const c of candidates) {
-    if (fs.existsSync(c)) {
-      // Tối ưu cache: trình duyệt lưu đệm lâu dài, không tải lại lãng phí băng thông
+  for (const dir of dirs) {
+    const found = resolveSafeFile(dir, req.params.file);
+    if (found) {
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      return res.sendFile(c);
+      return res.sendFile(found);
     }
   }
   next();
@@ -243,25 +332,24 @@ app.get('/images/:file', (req: Request, res: Response, next: NextFunction) => {
 
 // Phục vụ nhạc từ cả public/audio, src/audio, dist và /tmp với streaming và caching tối ưu
 app.get('/audio/:file', (req: Request, res: Response, next: NextFunction) => {
-  const file = path.basename(req.params.file);
-  const candidates = [
-    path.join(PUBLIC_AUDIO_DIR, file),
-    path.join(SRC_AUDIO_DIR, file),
-    path.join(process.cwd(), 'dist', 'audio', file),
-    path.join(TMP_AUDIO_DIR, file),
-    path.join(UPLOAD_DIR, file),
-    path.join(TMP_UPLOAD_DIR, file),
+  const dirs = [
+    PUBLIC_AUDIO_DIR,
+    SRC_AUDIO_DIR,
+    path.resolve(process.cwd(), 'dist', 'audio'),
+    TMP_AUDIO_DIR,
+    UPLOAD_DIR,
+    TMP_UPLOAD_DIR,
   ];
-  for (const c of candidates) {
-    if (fs.existsSync(c)) {
+  for (const dir of dirs) {
+    const found = resolveSafeFile(dir, req.params.file);
+    if (found) {
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       res.setHeader('Accept-Ranges', 'bytes');
-      return res.sendFile(c);
+      return res.sendFile(found);
     }
   }
   next();
 });
-
 
 // Phục vụ thư mục uploads khi chạy local/VPS
 app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '30d' }));
@@ -274,7 +362,6 @@ async function requireAdmin(req: Request, res: Response, next: NextFunction) {
     if (authHeader && authHeader.startsWith('Bearer ')) {
       token = authHeader.split(' ')[1];
     } else if (req.method === 'GET' && typeof req.query.token === 'string') {
-      // Cho phép ?token=... với request GET (dùng cho nút tải file CSV mở tab mới)
       token = req.query.token;
     }
 
@@ -282,13 +369,11 @@ async function requireAdmin(req: Request, res: Response, next: NextFunction) {
       return res.status(401).json({ error: 'Chưa đăng nhập quyền quản trị viên' });
     }
 
-    // 1. Kiểm tra signed token trước (stateless, hoạt động 100% trên Vercel Serverless)
     const verified = verifySessionToken(token);
     if (verified.valid) {
       return next();
     }
 
-    // 2. Dự phòng: kiểm tra phiên lưu trong authData
     try {
       const authData = await getAuthData();
       const session = authData?.sessions?.[token];
@@ -298,7 +383,7 @@ async function requireAdmin(req: Request, res: Response, next: NextFunction) {
     } catch {}
 
     return res.status(401).json({ error: 'Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại.' });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Lỗi xác thực hệ thống' });
   }
 }
@@ -332,7 +417,7 @@ app.get('/api/config', async (_req: Request, res: Response) => {
   try {
     const config = await getConfig();
     res.json(config);
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Không thể đọc cấu hình thiệp cưới' });
   }
 });
@@ -343,26 +428,99 @@ app.put('/api/config', requireAdmin, async (req: Request, res: Response) => {
     if (!updated || !updated.couple || !updated.cover) {
       return res.status(400).json({ error: 'Dữ liệu cấu hình không hợp lệ' });
     }
-    await saveConfig(updated);
-    res.json({ success: true, message: 'Đã lưu cấu hình thành công', config: updated });
-  } catch (error) {
+    const merged = mergeWeddingConfig(updated);
+    const explicitGhToken = getOptionalExplicitGitHubToken(req);
+    await saveConfig(merged, explicitGhToken);
+    res.json({
+      success: true,
+      message: githubToken || explicitGhToken
+        ? 'Đã lưu thay đổi và đồng bộ trực tiếp vào Source Code & GitHub!'
+        : 'Đã lưu cấu hình thành công!',
+      config: merged,
+      syncedGitHub: !!(githubToken || explicitGhToken),
+    });
+  } catch {
     res.status(500).json({ error: 'Lỗi khi lưu cấu hình' });
   }
 });
 
-// Trạng thái lưu trữ (cho Admin CMS hiển thị rõ trạng thái Vercel / GitHub / Redis)
+// Trạng thái lưu trữ
 app.get('/api/admin/storage-status', requireAdmin, async (_req: Request, res: Response) => {
   res.json({ success: true, storage: storageInfo });
 });
 
-// Xuất file wedding-config.json để tải về máy hoặc lưu trữ commit lên GitHub
+// Phân giải & kiểm tra link Google Maps (bao gồm link rút gọn maps.app.goo.gl và mã <iframe>)
+app.post('/api/admin/resolve-map-url', requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const rawInput = typeof req.body?.input === 'string' ? req.body.input.trim() : '';
+    if (!rawInput) {
+      return res.status(400).json({ error: 'Vui lòng dán link Google Maps hoặc mã <iframe>.' });
+    }
+
+    const extracted = extractIframeSrc(rawInput);
+    if (!isSafeHttpUrl(extracted)) {
+      return res.status(400).json({ error: 'Link Google Maps không hợp lệ.' });
+    }
+
+    const parsed = new URL(extracted);
+    const host = parsed.hostname.toLowerCase();
+    const allowedHosts = ['maps.app.goo.gl', 'goo.gl', 'maps.google.com', 'www.google.com', 'google.com'];
+    const isAllowed =
+      allowedHosts.includes(host) || host.startsWith('www.google.') || host.startsWith('maps.google.');
+
+    if (!isAllowed) {
+      return res.status(400).json({ error: 'Chỉ hỗ trợ liên kết từ Google Maps (google.com / maps.app.goo.gl).' });
+    }
+
+    let resolvedUrl = extracted;
+    if (host === 'maps.app.goo.gl' || host === 'goo.gl') {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
+      try {
+        const resp = await fetch(extracted, {
+          method: 'GET',
+          redirect: 'follow',
+          signal: controller.signal,
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+        });
+        if (resp.url && isSafeHttpUrl(resp.url)) {
+          resolvedUrl = resp.url;
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    const embedUrl =
+      normalizeMapEmbedUrl(extracted) || normalizeMapEmbedUrl(resolvedUrl);
+    const coords =
+      extractCoordsFromGoogleMapsUrl(resolvedUrl) || extractCoordsFromGoogleMapsUrl(extracted);
+    const directionsUrl =
+      host === 'maps.app.goo.gl' || host === 'goo.gl'
+        ? extracted
+        : normalizeDirectionsUrl(resolvedUrl) || normalizeDirectionsUrl(extracted);
+
+    res.json({
+      success: true,
+      resolvedUrl,
+      embedUrl,
+      directionsUrl,
+      coords,
+    });
+  } catch (err) {
+    console.warn('Lỗi phân giải Google Maps URL:', err);
+    res.status(500).json({ error: 'Không thể tự động kiểm tra link Google Maps này. Vui lòng thử lại.' });
+  }
+});
+
+// Xuất file wedding-config.json
 app.get('/api/admin/export-config', requireAdmin, async (_req: Request, res: Response) => {
   try {
-    const config = await getConfig();
+    const config = await getConfig(true);
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Content-Disposition', 'attachment; filename="wedding-config.json"');
     res.send(JSON.stringify(config, null, 2));
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Không thể xuất file cấu hình' });
   }
 });
@@ -374,9 +532,11 @@ app.post('/api/admin/import-config', requireAdmin, express.json({ limit: '10mb' 
     if (!imported || !imported.couple || !imported.cover) {
       return res.status(400).json({ error: 'File cấu hình không hợp lệ' });
     }
-    await saveConfig(imported);
-    res.json({ success: true, message: 'Đã nhập cấu hình thành công', config: imported });
-  } catch (error) {
+    const merged = mergeWeddingConfig(imported);
+    const explicitGhToken = getOptionalExplicitGitHubToken(req);
+    await saveConfig(merged, explicitGhToken);
+    res.json({ success: true, message: 'Đã nhập cấu hình thành công', config: merged });
+  } catch {
     res.status(500).json({ error: 'Lỗi nhập cấu hình' });
   }
 });
@@ -404,13 +564,10 @@ app.post('/api/auth/login', rateLimit(20, 60000), async (req: Request, res: Resp
       return res.status(401).json({ error: 'Tên đăng nhập hoặc mật khẩu không chính xác' });
     }
 
-    // Kiểm tra mật khẩu:
     let isMatch = false;
-    // a. Khớp trực tiếp với mật khẩu mặc định hoặc biến môi trường
     if (password === defaultPass || password === 'wedding2026!admin') {
       isMatch = true;
     }
-    // b. Khớp với mã băm PBKDF2
     if (!isMatch && authData?.passwordHash && authData?.salt) {
       const hash = hashPassword(password, authData.salt);
       if (hash === authData.passwordHash) {
@@ -422,10 +579,8 @@ app.post('/api/auth/login', rateLimit(20, 60000), async (req: Request, res: Resp
       return res.status(401).json({ error: 'Tên đăng nhập hoặc mật khẩu không chính xác' });
     }
 
-    // Đăng nhập thành công -> Tạo token ký bảo mật (stateless, hoạt động 100% trên Vercel Serverless)
     const { token, expiresAt } = signSessionToken(expectedUser);
 
-    // Lưu dự phòng vào authData (nếu có môi trường ghi được)
     if (authData) {
       if (!authData.sessions) authData.sessions = {};
       authData.sessions[token] = {
@@ -475,9 +630,11 @@ app.post('/api/auth/logout', async (req: Request, res: Response) => {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.split(' ')[1];
-    const authData = await getAuthData();
-    delete authData.sessions[token];
-    await saveAuthData(authData);
+    try {
+      const authData = await getAuthData();
+      delete authData.sessions[token];
+      await saveAuthData(authData);
+    } catch {}
   }
   res.json({ success: true, message: 'Đã đăng xuất thành công' });
 });
@@ -497,11 +654,11 @@ app.post('/api/auth/change-password', requireAdmin, async (req: Request, res: Re
 
     authData.salt = crypto.randomBytes(16).toString('hex');
     authData.passwordHash = hashPassword(newPassword, authData.salt);
-    authData.sessions = {}; // Clear old sessions
+    authData.sessions = {};
     await saveAuthData(authData);
 
     res.json({ success: true, message: 'Đổi mật khẩu thành công. Vui lòng đăng nhập lại.' });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Không thể đổi mật khẩu' });
   }
 });
@@ -511,7 +668,6 @@ app.post('/api/rsvp', rateLimit(15, 60000), async (req: Request, res: Response) 
   try {
     const { guestName, phone, attending, guestCount, side, message, dietary, honeypot } = req.body;
 
-    // Honeypot spam trap
     if (honeypot) {
       return res.json({ success: true, message: 'Cảm ơn bạn đã phản hồi!' });
     }
@@ -524,13 +680,13 @@ app.post('/api/rsvp', rateLimit(15, 60000), async (req: Request, res: Response) 
       return res.status(400).json({ error: 'Vui lòng chọn trạng thái tham dự' });
     }
 
-    const rsvps = await getRSVPs();
+    const rsvps = await getRSVPs(true);
     const newSubmission: RSVPSubmission = {
-      id: 'rsvp-' + Date.now() + '-' + Math.random().toString(36).substr(2, 6),
+      id: 'rsvp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
       guestName: guestName.trim().slice(0, 100),
       phone: phone ? String(phone).trim().slice(0, 20) : '',
       attending,
-      guestCount: Math.min(Math.max(Number(guestCount) || 1, 1), 20),
+      guestCount: attending === 'attending' ? Math.min(Math.max(Number(guestCount) || 1, 1), 20) : 0,
       side: ['groom', 'bride', 'mutual'].includes(side) ? side : 'mutual',
       message: message ? String(message).trim().slice(0, 500) : '',
       dietary: dietary ? String(dietary).trim().slice(0, 200) : '',
@@ -542,20 +698,22 @@ app.post('/api/rsvp', rateLimit(15, 60000), async (req: Request, res: Response) 
 
     res.json({
       success: true,
-      message: attending === 'attending' 
-        ? 'Xác nhận tham dự thành công! Chúng mình rất mong chờ được đón tiếp bạn.' 
-        : 'Cảm ơn bạn đã thông báo. Chúc bạn luôn an vui!',
+      message:
+        attending === 'attending'
+          ? 'Xác nhận tham dự thành công! Chúng mình rất mong chờ được đón tiếp bạn.'
+          : 'Cảm ơn bạn đã thông báo. Chúc bạn luôn an vui!',
+      submission: newSubmission,
     });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Không thể gửi phản hồi. Vui lòng thử lại sau.' });
   }
 });
 
 app.get('/api/admin/rsvp', requireAdmin, async (_req: Request, res: Response) => {
   try {
-    const rsvps = await getRSVPs();
+    const rsvps = await getRSVPs(true);
     res.json(rsvps);
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Không thể đọc danh sách RSVP' });
   }
 });
@@ -563,19 +721,18 @@ app.get('/api/admin/rsvp', requireAdmin, async (_req: Request, res: Response) =>
 app.delete('/api/admin/rsvp/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    let rsvps = await getRSVPs();
+    let rsvps = await getRSVPs(true);
     rsvps = rsvps.filter((r) => r.id !== id);
-    await saveRSVPs(rsvps);
+    await saveRSVPs(rsvps, getOptionalExplicitGitHubToken(req));
     res.json({ success: true, message: 'Đã xóa bản ghi RSVP' });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Lỗi khi xóa bản ghi' });
   }
 });
 
 app.get('/api/admin/rsvp/export', requireAdmin, async (_req: Request, res: Response) => {
   try {
-    const rsvps = await getRSVPs();
-    // Generate CSV with UTF-8 BOM so Excel opens Vietnamese characters cleanly
+    const rsvps = await getRSVPs(true);
     const bom = '\uFEFF';
     const headers = ['Mã', 'Họ và tên', 'Số điện thoại', 'Trạng thái', 'Số lượng khách', 'Khách nhà', 'Lời nhắn', 'Ghi chú món ăn', 'Thời gian gửi'];
     const rows = rsvps.map((r) => [
@@ -583,7 +740,7 @@ app.get('/api/admin/rsvp/export', requireAdmin, async (_req: Request, res: Respo
       `"${(r.guestName || '').replace(/"/g, '""')}"`,
       `"${(r.phone || '').replace(/"/g, '""')}"`,
       `"${r.attending === 'attending' ? 'Tham dự' : 'Không thể tham dự'}"`,
-      `"${r.guestCount || 1}"`,
+      `"${r.guestCount || 0}"`,
       `"${r.side === 'groom' ? 'Nhà Trai' : r.side === 'bride' ? 'Nhà Gái' : 'Chung'}"`,
       `"${(r.message || '').replace(/"/g, '""')}"`,
       `"${(r.dietary || '').replace(/"/g, '""')}"`,
@@ -595,7 +752,7 @@ app.get('/api/admin/rsvp/export', requireAdmin, async (_req: Request, res: Respo
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="danh-sach-rsvp-dam-cuoi.csv"');
     res.send(csvContent);
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Không thể xuất file CSV' });
   }
 });
@@ -605,12 +762,13 @@ app.get('/api/wishes', async (_req: Request, res: Response) => {
   try {
     const config = await getConfig();
     const wishes = await getWishes();
-    // If requireApproval is true, only return approved wishes.
-    const publicWishes = config.wishes.requireApproval
+    // Mặc định bắt buộc duyệt (chỉ hiển thị status === 'approved')
+    const requireApproval = config.wishes?.requireApproval ?? true;
+    const publicWishes = requireApproval
       ? wishes.filter((w) => w.status === 'approved')
       : wishes.filter((w) => w.status !== 'hidden');
     res.json(publicWishes);
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Không thể đọc danh sách lời chúc' });
   }
 });
@@ -629,14 +787,15 @@ app.post('/api/wishes', rateLimit(10, 60000), async (req: Request, res: Response
       return res.status(400).json({ error: 'Vui lòng nhập lời chúc' });
     }
 
-    const config = await getConfig();
-    const wishes = await getWishes();
+    const config = await getConfig(true);
+    const wishes = await getWishes(true);
+    const requireApproval = config.wishes?.requireApproval ?? true;
 
     const newWish: WeddingWish = {
-      id: 'wish-' + Date.now() + '-' + Math.random().toString(36).substr(2, 6),
+      id: 'wish-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
       senderName: senderName.trim().slice(0, 80),
       message: message.trim().slice(0, 500),
-      status: config.wishes.requireApproval ? 'pending' : 'approved',
+      status: requireApproval ? 'pending' : 'approved',
       createdAt: new Date().toISOString(),
     };
 
@@ -645,21 +804,22 @@ app.post('/api/wishes', rateLimit(10, 60000), async (req: Request, res: Response
 
     res.json({
       success: true,
-      message: config.wishes.requireApproval
-        ? 'Lời chúc của bạn đã được gửi và sẽ hiển thị sau khi cô dâu chú rể duyệt. Cảm ơn bạn rất nhiều!'
+      requireApproval,
+      message: requireApproval
+        ? 'Lời chúc của bạn đã được gửi thành công và sẽ hiển thị trên Sổ Lời Chúc ngay sau khi cô dâu chú rể duyệt!'
         : 'Cảm ơn lời chúc ngọt ngào của bạn dành cho cô dâu chú rể!',
       wish: newWish,
     });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Không thể gửi lời chúc. Vui lòng thử lại sau.' });
   }
 });
 
 app.get('/api/admin/wishes', requireAdmin, async (_req: Request, res: Response) => {
   try {
-    const wishes = await getWishes();
+    const wishes = await getWishes(true);
     res.json(wishes);
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Lỗi tải danh sách lời chúc' });
   }
 });
@@ -672,16 +832,16 @@ app.patch('/api/admin/wishes/:id/status', requireAdmin, async (req: Request, res
       return res.status(400).json({ error: 'Trạng thái không hợp lệ' });
     }
 
-    const wishes = await getWishes();
+    const wishes = await getWishes(true);
     const wish = wishes.find((w) => w.id === id);
     if (!wish) {
       return res.status(404).json({ error: 'Không tìm thấy lời chúc' });
     }
 
     wish.status = status;
-    await saveWishes(wishes);
+    await saveWishes(wishes, getOptionalExplicitGitHubToken(req));
     res.json({ success: true, wish });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Lỗi cập nhật trạng thái lời chúc' });
   }
 });
@@ -689,17 +849,17 @@ app.patch('/api/admin/wishes/:id/status', requireAdmin, async (req: Request, res
 app.delete('/api/admin/wishes/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    let wishes = await getWishes();
+    let wishes = await getWishes(true);
     wishes = wishes.filter((w) => w.id !== id);
-    await saveWishes(wishes);
+    await saveWishes(wishes, getOptionalExplicitGitHubToken(req));
     res.json({ success: true, message: 'Đã xóa lời chúc' });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Lỗi khi xóa lời chúc' });
   }
 });
 
 // 4b. Upload ảnh / nhạc (chỉ admin)
-const MAX_UPLOAD_BYTES = 4.5 * 1024 * 1024; // giới hạn body của Vercel Functions là 4.5MB
+const MAX_UPLOAD_BYTES = 4.5 * 1024 * 1024;
 
 app.post(
   '/api/admin/upload',
@@ -725,7 +885,7 @@ app.post(
         });
       }
 
-      const url = await saveUpload(buf, originalName, sniffed);
+      const url = await saveUpload(buf, originalName, sniffed, getOptionalExplicitGitHubToken(req));
       res.json({ success: true, url, size: buf.length, type: sniffed.mime });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Không thể tải file lên.';
@@ -734,21 +894,18 @@ app.post(
   }
 );
 
-// 5. Admin Stats Route (bao gồm thống kê truy cập ngày/tháng/năm)
+// 5. Admin Stats Route
 app.get('/api/admin/stats', requireAdmin, async (_req: Request, res: Response) => {
   try {
-    const rsvps = await getRSVPs();
-    const wishes = await getWishes();
-    const visits = await getVisits();
+    const rsvps = await getRSVPs(true);
+    const wishes = await getWishes(true);
+    const visits = await getVisits(true);
 
     const attendingRsvps = rsvps.filter((r) => r.attending === 'attending');
     const notAttendingRsvps = rsvps.filter((r) => r.attending === 'not_attending');
     const totalGuests = attendingRsvps.reduce((sum, r) => sum + (Number(r.guestCount) || 1), 0);
 
-    const now = new Date();
-    const today = now.toISOString().slice(0, 10);
-    const thisMonth = now.toISOString().slice(0, 7);
-    const thisYear = now.toISOString().slice(0, 4);
+    const { today, thisMonth, thisYear } = getVietnamDateParts();
 
     const stats: AdminStats = {
       totalRsvp: rsvps.length,
@@ -765,7 +922,7 @@ app.get('/api/admin/stats', requireAdmin, async (_req: Request, res: Response) =
     };
 
     res.json(stats);
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Không thể tính toán thống kê' });
   }
 });
@@ -775,11 +932,9 @@ app.post('/api/analytics/visit', async (req: Request, res: Response) => {
   try {
     const { page, device } = req.body || {};
     const now = new Date();
-    const today = now.toISOString().slice(0, 10); // YYYY-MM-DD
-    const thisMonth = now.toISOString().slice(0, 7); // YYYY-MM
-    const thisYear = now.toISOString().slice(0, 4); // YYYY
+    const { today, thisMonth, thisYear } = getVietnamDateParts(now);
 
-    const visits = await getVisits();
+    const visits = await getVisits(true);
 
     visits.totalVisits = (visits.totalVisits || 0) + 1;
     visits.byDate[today] = (visits.byDate[today] || 0) + 1;
@@ -811,7 +966,7 @@ app.post('/api/analytics/visit', async (req: Request, res: Response) => {
       totalVisits: visits.totalVisits,
       todayVisits: visits.byDate[today],
     });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Không thể ghi nhận lượt truy cập' });
   }
 });
@@ -819,23 +974,17 @@ app.post('/api/analytics/visit', async (req: Request, res: Response) => {
 // Thống kê chi tiết theo Ngày / Tháng / Năm cho Admin CMS
 app.get('/api/admin/analytics', requireAdmin, async (_req: Request, res: Response) => {
   try {
-    const visits = await getVisits();
-    const now = new Date();
-    const today = now.toISOString().slice(0, 10);
-    const thisMonth = now.toISOString().slice(0, 7);
-    const thisYear = now.toISOString().slice(0, 4);
+    const visits = await getVisits(true);
+    const { today, thisMonth, thisYear } = getVietnamDateParts();
 
-    // Chuyển đổi byDate thành mảng đã sắp xếp giảm dần theo ngày
     const dateEntries = Object.entries(visits.byDate || {})
       .map(([date, count]) => ({ date, count }))
       .sort((a, b) => b.date.localeCompare(a.date));
 
-    // Chuyển đổi byMonth thành mảng sắp xếp giảm dần theo tháng
     const monthEntries = Object.entries(visits.byMonth || {})
       .map(([month, count]) => ({ month, count }))
       .sort((a, b) => b.month.localeCompare(a.month));
 
-    // Chuyển đổi byYear thành mảng sắp xếp giảm dần theo năm
     const yearEntries = Object.entries(visits.byYear || {})
       .map(([year, count]) => ({ year, count }))
       .sort((a, b) => b.year.localeCompare(a.year));
@@ -845,14 +994,14 @@ app.get('/api/admin/analytics', requireAdmin, async (_req: Request, res: Respons
       todayVisits: visits.byDate[today] || 0,
       thisMonthVisits: visits.byMonth[thisMonth] || 0,
       thisYearVisits: visits.byYear[thisYear] || 0,
-      byDate: dateEntries.slice(0, 31), // 31 ngày gần nhất
-      byMonth: monthEntries.slice(0, 24), // 24 tháng gần nhất
+      byDate: dateEntries.slice(0, 31),
+      byMonth: monthEntries.slice(0, 24),
       byYear: yearEntries,
-      recentVisits: (visits.recentVisits || []).slice(0, 30),
+      recentVisits: (visits.recentVisits || []).slice(0, 50),
     };
 
     res.json(summary);
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Không thể tải dữ liệu thống kê truy cập' });
   }
 });
@@ -860,7 +1009,7 @@ app.get('/api/admin/analytics', requireAdmin, async (_req: Request, res: Respons
 // 7. Đồng bộ trực tiếp toàn bộ dữ liệu nguồn lên GitHub
 app.post('/api/admin/sync-github', requireAdmin, async (req: Request, res: Response) => {
   try {
-    const token = req.body?.githubToken || githubToken;
+    const token = req.body?.githubToken || getOptionalExplicitGitHubToken(req) || githubToken;
     if (!token) {
       return res.status(400).json({
         error:
@@ -868,82 +1017,85 @@ app.post('/api/admin/sync-github', requireAdmin, async (req: Request, res: Respo
       });
     }
 
-    const config = await getConfig();
-    const wishes = await getWishes();
-    const rsvps = await getRSVPs();
-    const visits = await getVisits();
+    const config = await getConfig(true);
+    const wishes = await getWishes(true);
+    const rsvps = await getRSVPs(true);
+    const visits = await getVisits(true);
 
-    // 1. Đồng bộ Cấu hình (defaultConfig.ts & wedding-config.json)
-    await syncFileToGitHub(
-      'data/wedding-config.json',
-      Buffer.from(JSON.stringify(config, null, 2), 'utf-8'),
-      'Đồng bộ data/wedding-config.json từ Admin CMS',
-      token
-    );
-    await syncFileToGitHub(
-      'src/data/defaultConfig.ts',
-      Buffer.from(
-        `import { WeddingConfig } from '../types/wedding';\n\nexport const defaultWeddingConfig: WeddingConfig = ${JSON.stringify(config, null, 2)};\n`,
-        'utf-8'
+    const results = await Promise.all([
+      syncFileToGitHub(
+        'data/wedding-config.json',
+        Buffer.from(JSON.stringify(config, null, 2), 'utf-8'),
+        'Đồng bộ data/wedding-config.json từ Admin CMS',
+        token
       ),
-      'Đồng bộ src/data/defaultConfig.ts từ Admin CMS',
-      token
-    );
+      syncFileToGitHub(
+        'src/data/defaultConfig.ts',
+        Buffer.from(
+          `import { WeddingConfig } from '../types/wedding';\n\nexport const defaultWeddingConfig: WeddingConfig = ${JSON.stringify(config, null, 2)};\n`,
+          'utf-8'
+        ),
+        'Đồng bộ src/data/defaultConfig.ts từ Admin CMS',
+        token
+      ),
+      syncFileToGitHub(
+        'data/wedding-wishes.json',
+        Buffer.from(JSON.stringify(wishes, null, 2), 'utf-8'),
+        'Đồng bộ data/wedding-wishes.json từ Admin CMS',
+        token
+      ),
+      syncFileToGitHub(
+        'src/data/defaultWishes.ts',
+        Buffer.from(
+          `import { WeddingWish } from '../types/wedding';\n\nexport const defaultWeddingWishes: WeddingWish[] = ${JSON.stringify(wishes, null, 2)};\n`,
+          'utf-8'
+        ),
+        'Đồng bộ src/data/defaultWishes.ts từ Admin CMS',
+        token
+      ),
+      syncFileToGitHub(
+        'data/rsvp-submissions.json',
+        Buffer.from(JSON.stringify(rsvps, null, 2), 'utf-8'),
+        'Đồng bộ data/rsvp-submissions.json từ Admin CMS',
+        token
+      ),
+      syncFileToGitHub(
+        'src/data/defaultRsvps.ts',
+        Buffer.from(
+          `import { RSVPSubmission } from '../types/wedding';\n\nexport const defaultWeddingRsvps: RSVPSubmission[] = ${JSON.stringify(rsvps, null, 2)};\n`,
+          'utf-8'
+        ),
+        'Đồng bộ src/data/defaultRsvps.ts từ Admin CMS',
+        token
+      ),
+      syncFileToGitHub(
+        'data/wedding-visits.json',
+        Buffer.from(JSON.stringify(visits, null, 2), 'utf-8'),
+        'Đồng bộ data/wedding-visits.json từ Admin CMS [skip ci]',
+        token
+      ),
+      syncFileToGitHub(
+        'src/data/defaultVisits.ts',
+        Buffer.from(
+          `import { VisitDataStore } from '../types/wedding';\n\nexport const defaultWeddingVisits: VisitDataStore = ${JSON.stringify(visits, null, 2)};\n`,
+          'utf-8'
+        ),
+        'Đồng bộ src/data/defaultVisits.ts từ Admin CMS [skip ci]',
+        token
+      ),
+    ]);
 
-    // 2. Đồng bộ Lời chúc (defaultWishes.ts & wedding-wishes.json)
-    await syncFileToGitHub(
-      'data/wedding-wishes.json',
-      Buffer.from(JSON.stringify(wishes, null, 2), 'utf-8'),
-      'Đồng bộ data/wedding-wishes.json từ Admin CMS',
-      token
-    );
-    await syncFileToGitHub(
-      'src/data/defaultWishes.ts',
-      Buffer.from(
-        `import { WeddingWish } from '../types/wedding';\n\nexport const defaultWeddingWishes: WeddingWish[] = ${JSON.stringify(wishes, null, 2)};\n`,
-        'utf-8'
-      ),
-      'Đồng bộ src/data/defaultWishes.ts từ Admin CMS',
-      token
-    );
-
-    // 3. Đồng bộ RSVP (defaultRsvps.ts & rsvp-submissions.json)
-    await syncFileToGitHub(
-      'data/rsvp-submissions.json',
-      Buffer.from(JSON.stringify(rsvps, null, 2), 'utf-8'),
-      'Đồng bộ data/rsvp-submissions.json từ Admin CMS',
-      token
-    );
-    await syncFileToGitHub(
-      'src/data/defaultRsvps.ts',
-      Buffer.from(
-        `import { RSVPSubmission } from '../types/wedding';\n\nexport const defaultWeddingRsvps: RSVPSubmission[] = ${JSON.stringify(rsvps, null, 2)};\n`,
-        'utf-8'
-      ),
-      'Đồng bộ src/data/defaultRsvps.ts từ Admin CMS',
-      token
-    );
-
-    // 4. Đồng bộ Lượt truy cập (defaultVisits.ts & wedding-visits.json)
-    await syncFileToGitHub(
-      'data/wedding-visits.json',
-      Buffer.from(JSON.stringify(visits, null, 2), 'utf-8'),
-      'Đồng bộ data/wedding-visits.json từ Admin CMS',
-      token
-    );
-    await syncFileToGitHub(
-      'src/data/defaultVisits.ts',
-      Buffer.from(
-        `import { VisitDataStore } from '../types/wedding';\n\nexport const defaultWeddingVisits: VisitDataStore = ${JSON.stringify(visits, null, 2)};\n`,
-        'utf-8'
-      ),
-      'Đồng bộ src/data/defaultVisits.ts từ Admin CMS',
-      token
-    );
+    const okCount = results.filter(Boolean).length;
+    if (okCount === 0) {
+      return res.status(400).json({
+        error:
+          'Không thể đẩy dữ liệu lên GitHub. Hãy kiểm tra lại Personal Access Token (cần quyền Contents: Read & Write hoặc scope repo).',
+      });
+    }
 
     res.json({
       success: true,
-      message: `Đã đồng bộ toàn bộ cấu hình, lời chúc, RSVP và lượt truy cập vào mã nguồn trên GitHub (${githubRepo}) thành công!`,
+      message: `Đã đồng bộ thành công ${okCount}/8 tệp cấu hình, lời chúc, RSVP và lượt truy cập lên GitHub (${githubRepo})!`,
     });
   } catch (error) {
     const msg = error instanceof Error ? error.message : 'Lỗi đồng bộ GitHub';
@@ -951,13 +1103,13 @@ app.post('/api/admin/sync-github', requireAdmin, async (req: Request, res: Respo
   }
 });
 
-// Xử lý lỗi chung (ví dụ file quá lớn)
-app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
-  if (err && (err.type === 'entity.too.large' || err.status === 413)) {
+// Xử lý lỗi chung
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  const errObj = err as { type?: string; status?: number };
+  if (errObj && (errObj.type === 'entity.too.large' || errObj.status === 413)) {
     return res.status(413).json({ error: 'File quá lớn. Tối đa 4MB cho mỗi lần tải lên.' });
   }
   res.status(500).json({ error: 'Lỗi máy chủ' });
 });
 
 export default app;
-

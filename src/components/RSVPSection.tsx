@@ -2,12 +2,13 @@ import React, { useState } from 'react';
 import confetti from 'canvas-confetti';
 import { WeddingConfig } from '../types/wedding';
 import { Check, Heart, UserCheck, UserX, Calendar, MapPin, Sparkles, Send, MessageCircle } from 'lucide-react';
+import { normalizeDirectionsUrl, buildFallbackDirectionsUrl } from '../utils/googleMaps';
 
 interface RSVPSectionProps {
   config: WeddingConfig;
 }
 
-const QUICK_WISHES = [
+const DEFAULT_QUICK_WISHES = [
   'Trăm năm hạnh phúc! ❤️',
   'Chúc hai bạn mãi mãi bên nhau!',
   'Tình yêu luôn đong đầy & viên mãn!',
@@ -16,6 +17,31 @@ const QUICK_WISHES = [
 ];
 
 const LOCAL_STORAGE_RSVP_KEY = 'wedding_submitted_rsvp';
+
+function buildGoogleCalendarUrl(
+  weddingDate: string,
+  weddingTime: string,
+  titleText: string,
+  detailsText: string,
+  locationText: string
+): string {
+  let datesParam = '20261226T043000Z/20261226T080000Z';
+  try {
+    const start = new Date(`${weddingDate || '2026-12-26'}T${weddingTime || '11:30'}:00+07:00`);
+    if (!isNaN(start.getTime())) {
+      const end = new Date(start.getTime() + 3.5 * 60 * 60 * 1000);
+      const fmt = (d: Date) =>
+        d
+          .toISOString()
+          .replace(/[-:]/g, '')
+          .replace(/\.\d{3}Z$/, 'Z');
+      datesParam = `${fmt(start)}/${fmt(end)}`;
+    }
+  } catch {}
+  return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(
+    titleText
+  )}&details=${encodeURIComponent(detailsText)}&location=${encodeURIComponent(locationText)}&dates=${datesParam}`;
+}
 
 export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
   const { rsvp, couple, families, venue } = config;
@@ -54,6 +80,22 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
 
   if (!rsvp.enabled) return null;
 
+  const quickWishes =
+    rsvp.quickWishes && rsvp.quickWishes.length > 0 ? rsvp.quickWishes : DEFAULT_QUICK_WISHES;
+
+  const googleCalendarUrl = buildGoogleCalendarUrl(
+    couple.weddingDate,
+    couple.weddingTime,
+    `Đám Cưới ${couple.groomDisplayName} & ${couple.brideDisplayName}`,
+    `Lễ thành hôn & tiệc mừng của ${couple.groomFullName} và ${couple.brideFullName}`,
+    venue.venueAddress || families.brideAddress || families.groomAddress || 'Xuân Lộc, Đồng Nai'
+  );
+
+  const safeDirectionsUrl =
+    normalizeDirectionsUrl(venue.directionsUrl) ||
+    buildFallbackDirectionsUrl(venue.mapEmbedUrl, venue.venueAddress) ||
+    'https://maps.app.goo.gl/SJE9Vz8vw87z1xnj7';
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!guestName.trim()) {
@@ -75,11 +117,6 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
       submittedAt: new Date().toISOString(),
     };
 
-    // Lưu ngay vào localStorage client để khách không bị mất thông tin khi tải lại
-    try {
-      localStorage.setItem(LOCAL_STORAGE_RSVP_KEY, JSON.stringify(submissionPayload));
-    } catch {}
-
     try {
       const res = await fetch('/api/rsvp', {
         method: 'POST',
@@ -92,6 +129,10 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
         throw new Error(data.error || 'Có lỗi xảy ra khi gửi xác nhận.');
       }
 
+      try {
+        localStorage.setItem(LOCAL_STORAGE_RSVP_KEY, JSON.stringify(submissionPayload));
+      } catch {}
+
       setSuccessMessage(data.message || 'Cảm ơn bạn đã phản hồi!');
 
       if (attending === 'attending') {
@@ -103,19 +144,11 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
         });
       }
     } catch (err: unknown) {
-      // Dù mạng lag thì đã lưu phía máy khách
-      setSuccessMessage('Xác nhận của bạn đã được ghi nhận thành công! Rất mong chờ được đón tiếp bạn.');
+      const msg = err instanceof Error ? err.message : 'Không thể gửi xác nhận lúc này. Vui lòng thử lại.';
+      setError(msg);
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleAddToCalendar = () => {
-    const title = encodeURIComponent(`Đám Cưới ${couple.groomDisplayName} & ${couple.brideDisplayName}`);
-    const details = encodeURIComponent(`Lễ thành hôn & tiệc mừng của ${couple.groomFullName} và ${couple.brideFullName}`);
-    const location = encodeURIComponent(`${families.groomAddress || 'Xuân Lộc, Đồng Nai'}`);
-    const googleCalendarUrl = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&details=${details}&location=${location}&dates=20261226T043000Z/20261226T080000Z`;
-    window.open(googleCalendarUrl, '_blank');
   };
 
   return (
@@ -128,7 +161,7 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
         <header className="text-center mb-12">
           <div className="inline-flex items-center justify-center gap-2 mb-2 text-[#e7c988] text-xs font-['Tahoma',sans-serif] uppercase tracking-[0.25em] font-semibold">
             <Heart className="w-3.5 h-3.5 fill-current" />
-            <span>R.S.V.P</span>
+            <span>{rsvp.kicker || 'R.S.V.P'}</span>
             <Heart className="w-3.5 h-3.5 fill-current" />
           </div>
 
@@ -142,7 +175,7 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
           </p>
         </header>
 
-        {/* Rich Two-Column Wedding RSVP Grid (No longer empty!) */}
+        {/* Rich Two-Column Wedding RSVP Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
           {/* Left Column: Wedding Etiquette & Information Card */}
           <div className="lg:col-span-5 bg-[#2f0909]/90 border border-[#c79a55]/50 rounded-3xl p-6 sm:p-8 flex flex-col justify-between shadow-2xl backdrop-blur-sm relative overflow-hidden">
@@ -150,17 +183,24 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
             <div>
               <div className="flex items-center gap-2 mb-4 text-[#e7c988] text-xs font-['Tahoma',sans-serif] uppercase font-bold tracking-wider">
                 <Sparkles className="w-4 h-4 text-[#e7c988]" />
-                <span>Thông Tin Chung Vui</span>
+                <span>{rsvp.infoCardTitle || 'Thông Tin Chung Vui'}</span>
               </div>
 
               {/* Romantic couple photo frame with optimized lazy loading */}
               <div className="aspect-[4/3] rounded-2xl overflow-hidden mb-6 border border-[#c79a55]/40 shadow-inner relative group">
                 <img
-                  src="/src/assets/images/hero_wedding_couple_1793182915577.jpg"
-                  alt="Cô dâu chú rể"
+                  src={rsvp.photoUrl || '/images/hero_wedding_couple_1793182915577.jpg'}
+                  alt={`${couple.groomDisplayName} và ${couple.brideDisplayName}`}
                   loading="lazy"
                   decoding="async"
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
+                  onError={(e) => {
+                    const img = e.target as HTMLImageElement;
+                    if (!img.dataset.fallbackApplied) {
+                      img.dataset.fallbackApplied = '1';
+                      img.src = '/images/hero_wedding_couple_1793182915577.jpg';
+                    }
+                  }}
                 />
 
                 <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex items-end p-4">
@@ -168,7 +208,7 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
                     <p className="font-['Tahoma',sans-serif] font-bold text-sm text-[#e7c988]">
                       {couple.groomDisplayName} &amp; {couple.brideDisplayName}
                     </p>
-                    <p className="opacity-80">Rất hân hạnh được đón tiếp Quý khách</p>
+                    <p className="opacity-80">{rsvp.photoCaption || 'Rất hân hạnh được đón tiếp Quý khách'}</p>
                   </div>
                 </div>
               </div>
@@ -211,19 +251,20 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
 
             {/* Quick Action Buttons */}
             <div className="pt-6 mt-6 border-t border-[#c79a55]/30 flex flex-col sm:flex-row gap-3">
-              <button
-                type="button"
-                onClick={handleAddToCalendar}
-                className="flex-1 py-2.5 px-3 rounded-xl bg-[#710001] hover:bg-[#8e1012] border border-[#e7c988] text-white text-xs font-['Tahoma',sans-serif] font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              <a
+                href={googleCalendarUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex-1 py-2.5 px-3 rounded-xl bg-[#710001] hover:bg-[#8e1012] border border-[#e7c988] text-white text-xs font-['Tahoma',sans-serif] font-bold flex items-center justify-center gap-2 transition-colors"
               >
                 <Calendar className="w-3.5 h-3.5 text-[#e7c988]" />
                 <span>Thêm Vào Lịch</span>
-              </button>
+              </a>
 
               <a
-                href={venue.directionsUrl || 'https://maps.google.com'}
+                href={safeDirectionsUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="flex-1 py-2.5 px-3 rounded-xl bg-[#1f0505] hover:bg-[#2d0707] border border-[#c79a55]/60 text-[#e7c988] text-xs font-['Tahoma',sans-serif] font-bold flex items-center justify-center gap-2 transition-colors"
               >
                 <MapPin className="w-3.5 h-3.5 text-[#e7c988]" />
@@ -237,7 +278,7 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
             {successMessage ? (
               <div className="py-12 text-center flex flex-col items-center justify-center flex-1">
                 <div className="w-16 h-16 rounded-full bg-[#710001] border-2 border-[#e7c988] text-[#e7c988] flex items-center justify-center text-2xl font-bold mb-4 shadow-xl">
-                  囍
+                  {config.cover.sealText || '囍'}
                 </div>
                 <h3 className="text-xl sm:text-2xl font-['Tahoma',sans-serif] font-bold text-[#e7c988] mb-2 uppercase">
                   Gửi Phản Hồi Thành Công!
@@ -253,7 +294,7 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
                     setPhone('');
                     setMessage('');
                   }}
-                  className="px-6 py-2.5 rounded-full bg-[#710001] border border-[#e7c988] text-white text-xs font-['Tahoma',sans-serif] font-bold hover:bg-[#8e1012] transition-colors"
+                  className="px-6 py-2.5 rounded-full bg-[#710001] border border-[#e7c988] text-white text-xs font-['Tahoma',sans-serif] font-bold hover:bg-[#8e1012] transition-colors cursor-pointer"
                 >
                   Gửi Phản Hồi Khác
                 </button>
@@ -262,7 +303,7 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
               <form onSubmit={handleSubmit} className="space-y-4 text-left">
                 <div className="flex items-center justify-between pb-3 border-b border-[#c79a55]/30">
                   <span className="text-xs font-['Tahoma',sans-serif] uppercase font-bold text-[#e7c988] tracking-wider">
-                    Phiếu Phản Hồi Tham Dự
+                    {rsvp.formTitle || 'Phiếu Phản Hồi Tham Dự'}
                   </span>
                   <span className="text-[11px] text-[#f4ded0]/60 font-['Be_Vietnam_Pro',sans-serif] italic">
                     * Vui lòng điền thông tin
@@ -351,9 +392,9 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
                         onChange={(e) => setSide(e.target.value as 'groom' | 'bride' | 'mutual')}
                         className="w-full px-3.5 py-2.5 rounded-xl bg-[#1f0505] border border-[#c79a55]/40 text-white text-xs focus:outline-none focus:border-[#e7c988] font-['Be_Vietnam_Pro',sans-serif]"
                       >
-                        <option value="groom">Nhà Trai (Ấp Lò Than)</option>
-                        <option value="bride">Nhà Gái (Ấp Việt Kiều)</option>
-                        <option value="mutual">Bạn chung của cả hai</option>
+                        <option value="groom">{rsvp.groomSideLabel || 'Nhà Trai (Ấp Lò Than)'}</option>
+                        <option value="bride">{rsvp.brideSideLabel || 'Nhà Gái (Ấp Việt Kiều)'}</option>
+                        <option value="mutual">{rsvp.mutualSideLabel || 'Bạn chung của cả hai'}</option>
                       </select>
                     </div>
 
@@ -391,12 +432,12 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
 
                   {/* Quick wish buttons */}
                   <div className="flex flex-wrap gap-1.5 mt-2">
-                    {QUICK_WISHES.map((w, idx) => (
+                    {quickWishes.map((w, idx) => (
                       <button
                         key={idx}
                         type="button"
                         onClick={() => setMessage(w)}
-                        className="px-2.5 py-1 rounded-full bg-[#1f0505] border border-[#c79a55]/30 hover:border-[#e7c988] text-[11px] text-[#f4ded0]/80 transition-colors"
+                        className="px-2.5 py-1 rounded-full bg-[#1f0505] border border-[#c79a55]/30 hover:border-[#e7c988] text-[11px] text-[#f4ded0]/80 transition-colors cursor-pointer"
                       >
                         {w}
                       </button>
@@ -415,7 +456,7 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
                   ) : (
                     <>
                       <Send className="w-4 h-4 text-[#e7c988]" />
-                      <span>Gửi Xác Nhận Tham Dự</span>
+                      <span>{rsvp.buttonText || 'Gửi Xác Nhận Tham Dự'}</span>
                     </>
                   )}
                 </button>

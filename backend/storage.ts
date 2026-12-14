@@ -2,15 +2,14 @@
  * Lớp lưu trữ đa nền tảng (Vercel Serverless, VPS, máy cá nhân).
  *
  * Hỗ trợ các lớp lưu trữ theo thứ tự ưu tiên:
- * 1. Dữ liệu JSON (Cấu hình, RSVP, Lời chúc, Tài khoản Admin):
- *    - Upstash Redis / Vercel KV (nếu có biến môi trường UPSTASH_REDIS_REST_URL / KV_REST_API_URL)
- *    - Auto-sync GitHub repository (nếu có GITHUB_TOKEN)
+ * 1. Dữ liệu JSON (Cấu hình, RSVP, Lời chúc, Lượt truy cập, Tài khoản Admin):
+ *    - Upstash Redis / Vercel KV (nếu có UPSTASH_REDIS_REST_URL / KV_REST_API_URL)
+ *    - GitHub repository read-through & auto-sync (nếu có GITHUB_TOKEN)
  *    - Local file /tmp (bộ nhớ tạm trên Vercel Serverless) & ./data (khi chạy local/VPS)
  * 2. Upload file (Ảnh, MP3):
- *    - Vercel Blob (nếu có biến môi trường BLOB_READ_WRITE_TOKEN) -> Lưu trữ CDN vĩnh viễn
- *    - GitHub repository (nếu có GITHUB_TOKEN) -> Tự động commit vào public/uploads
- *    - Local disk ./uploads (khi chạy local/VPS)
- *    - Base64 Data URI fallback: Tự động chuyển ảnh sang data URL tự thân, đảm bảo không bao giờ lỗi trên Vercel.
+ *    - Vercel Blob (nếu có BLOB_READ_WRITE_TOKEN) -> Lưu trữ CDN vĩnh viễn
+ *    - GitHub repository (nếu có GITHUB_TOKEN) -> Tự động commit vào public/images & src/assets/images
+ *    - Local disk ./public/images & ./src/assets/images (khi chạy local/VPS)
  */
 import fs from 'fs';
 import path from 'path';
@@ -36,24 +35,87 @@ export const TMP_UPLOAD_DIR = path.resolve('/tmp', 'wedding-uploads');
 export const TMP_IMAGES_DIR = path.resolve('/tmp', 'wedding-images');
 export const TMP_AUDIO_DIR = path.resolve('/tmp', 'wedding-audio');
 
-// GitHub auto-sync (tùy chọn - nếu người dùng cung cấp Personal Access Token trên Vercel)
+// GitHub auto-sync (nếu cung cấp GITHUB_TOKEN trên Vercel Environment Variables)
 export const githubToken = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
 export const githubRepo = process.env.GITHUB_REPO || 'xlbotf01-dotcom/HUNGPHAT-ANHNHI';
 
 export const storageInfo = {
   isVercel,
-  files: blobToken ? 'blob' : 'local',
-  json: redis ? 'redis' : 'file',
+  files: blobToken ? 'blob' : githubToken ? 'github' : 'local',
+  json: redis ? 'redis' : githubToken ? 'github' : 'file',
   hasRedis: !!redis,
   hasBlob: !!blobToken,
   hasGitHub: !!githubToken,
   githubRepo,
-  jsonBackend: redis ? 'Upstash Redis' : githubToken ? 'GitHub Sync' : isVercel ? 'Serverless Runtime /tmp' : 'Tệp cục bộ ./data & src/data/defaultConfig.ts',
-  filesBackend: blobToken ? 'Vercel Blob CDN' : githubToken ? 'GitHub public/images' : isVercel ? 'Serverless /tmp & Base64 Data URI' : 'Tệp cục bộ public/images & src/assets/images',
+  jsonBackend: redis
+    ? 'Upstash Redis' + (githubToken ? ' + GitHub Auto-Sync' : '')
+    : githubToken
+    ? 'GitHub Repository Auto-Sync'
+    : isVercel
+    ? 'Serverless Runtime /tmp (Tạm thời — cần GITHUB_TOKEN để lưu vĩnh viễn)'
+    : 'Tệp cục bộ ./data & src/data/*.ts',
+  filesBackend: blobToken
+    ? 'Vercel Blob CDN'
+    : githubToken
+    ? 'GitHub public/images & src/assets/images'
+    : isVercel
+    ? 'Serverless /tmp (Tạm thời)'
+    : 'Tệp cục bộ public/images & src/assets/images',
 };
+
+// In-memory short TTL cache for GitHub reads on serverless
+const githubReadCache = new Map<string, { value: unknown; cachedAt: number }>();
+const CACHE_TTL_MS = 4000;
 
 // Sequential commit queue for GitHub API to prevent SHA conflicts
 let gitHubCommitQueue = Promise.resolve(true);
+
+async function putGitHubFileOnce(
+  filePathInRepo: string,
+  contentBuffer: Buffer,
+  commitMessage: string,
+  token: string
+): Promise<{ ok: boolean; status: number }> {
+  const url = `https://api.github.com/repos/${githubRepo}/contents/${filePathInRepo}`;
+  let sha: string | undefined;
+
+  try {
+    const getRes = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github.v3+json',
+        'User-Agent': 'Wedding-App-CMS',
+      },
+    });
+    if (getRes.ok) {
+      const getData = (await getRes.json()) as { sha?: string };
+      sha = getData.sha;
+    }
+  } catch {}
+
+  const body: Record<string, unknown> = {
+    message: commitMessage,
+    content: contentBuffer.toString('base64'),
+  };
+  if (sha) body.sha = sha;
+
+  const putRes = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github.v3+json',
+      'Content-Type': 'application/json',
+      'User-Agent': 'Wedding-App-CMS',
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!putRes.ok) {
+    const errText = await putRes.text().catch(() => '');
+    console.warn(`Lỗi GitHub PUT ${filePathInRepo}: ${putRes.status}`, errText);
+  }
+  return { ok: putRes.ok, status: putRes.status };
+}
 
 /** Tự động đồng bộ commit tệp lên GitHub repository qua GitHub REST API */
 export async function syncFileToGitHub(
@@ -67,47 +129,12 @@ export async function syncFileToGitHub(
 
   const task = async () => {
     try {
-      const url = `https://api.github.com/repos/${githubRepo}/contents/${filePathInRepo}`;
-      let sha: string | undefined;
-
-      // 1. Kiểm tra sha hiện tại nếu tệp đã tồn tại
-      try {
-        const getRes = await fetch(url, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: 'application/vnd.github.v3+json',
-            'User-Agent': 'Wedding-App-CMS',
-          },
-        });
-        if (getRes.ok) {
-          const getData = (await getRes.json()) as { sha?: string };
-          sha = getData.sha;
-        }
-      } catch {}
-
-      // 2. Put / update tệp
-      const body: Record<string, any> = {
-        message: commitMessage,
-        content: contentBuffer.toString('base64'),
-      };
-      if (sha) body.sha = sha;
-
-      const putRes = await fetch(url, {
-        method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/vnd.github.v3+json',
-          'Content-Type': 'application/json',
-          'User-Agent': 'Wedding-App-CMS',
-        },
-        body: JSON.stringify(body),
-      });
-
-      if (!putRes.ok) {
-        const errText = await putRes.text();
-        console.warn(`Lỗi GitHub PUT ${filePathInRepo}: ${putRes.status}`, errText);
+      let result = await putGitHubFileOnce(filePathInRepo, contentBuffer, commitMessage, token);
+      // Nếu xung đột SHA (409), thử đọc SHA mới nhất và ghi lại 1 lần
+      if (!result.ok && result.status === 409) {
+        result = await putGitHubFileOnce(filePathInRepo, contentBuffer, commitMessage, token);
       }
-      return putRes.ok;
+      return result.ok;
     } catch (err) {
       console.warn(`Lỗi đồng bộ GitHub cho ${filePathInRepo}:`, err);
       return false;
@@ -118,13 +145,36 @@ export async function syncFileToGitHub(
   return gitHubCommitQueue;
 }
 
+/** Đọc tệp JSON trực tiếp từ GitHub repository nếu có GITHUB_TOKEN */
+async function readFileFromGitHub<T>(filePathInRepo: string, token: string): Promise<T | null> {
+  try {
+    const url = `https://api.github.com/repos/${githubRepo}/contents/${filePathInRepo}`;
+    const res = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github.v3+json',
+        'User-Agent': 'Wedding-App-CMS',
+      },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { content?: string; encoding?: string };
+    if (data.content && data.encoding === 'base64') {
+      const decoded = Buffer.from(data.content.replace(/\n/g, ''), 'base64').toString('utf-8');
+      return JSON.parse(decoded) as T;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /** Ghi trực tiếp vào file nguồn TypeScript (src/data/...) và đồng bộ GitHub */
 export async function writeSourceFile(
   filePathInRepo: string,
   content: string,
   commitMessage: string,
   explicitToken?: string
-): Promise<void> {
+): Promise<boolean> {
   // 1. Ghi tệp cục bộ nếu môi trường cho phép ghi đĩa (local / VPS)
   try {
     const fullPath = path.resolve(process.cwd(), filePathInRepo);
@@ -135,40 +185,75 @@ export async function writeSourceFile(
     // Trên Vercel đĩa là Read-only
   }
 
-  // 2. Đồng bộ lên GitHub
+  // 2. Đồng bộ lên GitHub (await để Vercel Serverless không ngắt kết nối sớm)
   const token = explicitToken || githubToken;
   if (token) {
-    syncFileToGitHub(
+    return await syncFileToGitHub(
       filePathInRepo,
       Buffer.from(content, 'utf-8'),
       commitMessage,
       token
-    ).catch(() => {});
+    );
   }
+  return false;
 }
 
-
 // ---------------- JSON ----------------
-export async function readJSON<T>(name: string, fallback: T): Promise<T> {
-  // 1. Upstash Redis
+export async function readJSON<T>(
+  name: string,
+  fallback: T,
+  options?: { forceFresh?: boolean }
+): Promise<T> {
+  // 1. Upstash Redis (nhanh và ổn định nhất trên Serverless)
   if (redis) {
     try {
       const value = await redis.get<T>(`wedding:${name}`);
       if (value !== null && value !== undefined) return value;
     } catch (e) {
-      console.warn(`Lỗi đọc Redis cho ${name}, chuyển sang bộ nhớ tạm / tệp cục bộ:`, e);
+      console.warn(`Lỗi đọc Redis cho ${name}, chuyển sang GitHub / tệp cục bộ:`, e);
     }
   }
 
-  // 2. /tmp/wedding-data (bộ nhớ tạm trên Vercel Serverless)
+  // 2. Nếu có GITHUB_TOKEN (và không có Redis): đọc bản mới nhất từ GitHub
+  //    (dùng cache ngắn 4s trừ khi forceFresh = true để đồng nhất giữa nhiều serverless instance)
+  if (githubToken && name !== 'admin-auth') {
+    const cached = githubReadCache.get(name);
+    if (!options?.forceFresh && cached && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
+      return cached.value as T;
+    }
+    const ghData = await readFileFromGitHub<T>(`data/${name}.json`, githubToken);
+    if (ghData !== null && ghData !== undefined) {
+      githubReadCache.set(name, { value: ghData, cachedAt: Date.now() });
+      try {
+        if (!fs.existsSync(TMP_DATA_DIR)) fs.mkdirSync(TMP_DATA_DIR, { recursive: true });
+        fs.writeFileSync(path.join(TMP_DATA_DIR, `${name}.json`), JSON.stringify(ghData, null, 2), 'utf-8');
+      } catch {}
+      return ghData;
+    }
+  }
+
+  // 3. Khi không chạy trên Vercel (local / VPS): ưu tiên tệp nguồn ./data/${name}.json
+  if (!isVercel) {
+    try {
+      const file = path.join(DATA_DIR, `${name}.json`);
+      if (fs.existsSync(file)) {
+        return JSON.parse(fs.readFileSync(file, 'utf-8')) as T;
+      }
+    } catch {}
+  }
+
+  // 4. /tmp/wedding-data (trên Vercel Serverless: chỉ ưu tiên nếu mới hơn bản deploy trong ./data)
   try {
     const tmpFile = path.join(TMP_DATA_DIR, `${name}.json`);
+    const dataFile = path.join(DATA_DIR, `${name}.json`);
     if (fs.existsSync(tmpFile)) {
-      return JSON.parse(fs.readFileSync(tmpFile, 'utf-8')) as T;
+      if (!fs.existsSync(dataFile) || fs.statSync(tmpFile).mtimeMs > fs.statSync(dataFile).mtimeMs) {
+        return JSON.parse(fs.readFileSync(tmpFile, 'utf-8')) as T;
+      }
     }
   } catch {}
 
-  // 3. Tệp đóng gói sẵn trong kho mã ./data/${name}.json
+  // 5. Tệp đóng gói sẵn trong kho mã ./data/${name}.json
   try {
     const file = path.join(DATA_DIR, `${name}.json`);
     if (fs.existsSync(file)) {
@@ -179,8 +264,16 @@ export async function readJSON<T>(name: string, fallback: T): Promise<T> {
   return fallback;
 }
 
-export async function writeJSON<T>(name: string, value: T, explicitToken?: string): Promise<void> {
+export async function writeJSON<T>(
+  name: string,
+  value: T,
+  explicitToken?: string,
+  commitMessage?: string
+): Promise<void> {
   const jsonString = JSON.stringify(value, null, 2);
+
+  // Cập nhật ngay cache in-memory
+  githubReadCache.set(name, { value, cachedAt: Date.now() });
 
   // 1. Upstash Redis (lưu trữ phân tán vĩnh viễn trên cloud)
   if (redis) {
@@ -202,21 +295,20 @@ export async function writeJSON<T>(name: string, value: T, explicitToken?: strin
     if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
     fs.writeFileSync(path.join(DATA_DIR, `${name}.json`), jsonString, 'utf-8');
   } catch {
-    // Trên Vercel đĩa gốc là Read-Only, đã được /tmp và Redis xử lý
+    // Trên Vercel đĩa gốc là Read-Only, đã được /tmp, Redis và GitHub xử lý
   }
 
-  // 4. Đồng bộ commit lên repo GitHub
+  // 4. Đồng bộ commit lên repo GitHub (await để hoàn tất trước khi hàm Serverless kết thúc)
   const token = explicitToken || githubToken;
-  if (token) {
-    syncFileToGitHub(
+  if (token && name !== 'admin-auth') {
+    await syncFileToGitHub(
       `data/${name}.json`,
       Buffer.from(jsonString, 'utf-8'),
-      `Cập nhật dữ liệu ${name}.json từ Admin CMS`,
+      commitMessage || `Cập nhật dữ liệu ${name}.json từ Admin CMS`,
       token
-    ).catch((err) => console.warn('Lỗi auto-commit GitHub:', err));
+    );
   }
 }
-
 
 // ---------------- FILES ----------------
 export interface SniffedFile {
@@ -258,12 +350,17 @@ function slugify(name: string): string {
 }
 
 /** Lưu file, trả về URL công khai để dán vào cấu hình thiệp. */
-export async function saveUpload(buf: Buffer, originalName: string, sniffed: SniffedFile): Promise<string> {
+export async function saveUpload(
+  buf: Buffer,
+  originalName: string,
+  sniffed: SniffedFile,
+  explicitToken?: string
+): Promise<string> {
   const slug = slugify(originalName);
   const fileName = `${slug}-${crypto.randomBytes(4).toString('hex')}.${sniffed.ext}`;
+  const ghToken = explicitToken || githubToken;
 
   if (sniffed.kind === 'image') {
-    // 1. Lưu đồng thời vào public/images và src/assets/images
     try {
       if (!fs.existsSync(PUBLIC_IMAGES_DIR)) fs.mkdirSync(PUBLIC_IMAGES_DIR, { recursive: true });
       fs.writeFileSync(path.join(PUBLIC_IMAGES_DIR, fileName), buf);
@@ -279,13 +376,11 @@ export async function saveUpload(buf: Buffer, originalName: string, sniffed: Sni
       fs.writeFileSync(path.join(UPLOAD_DIR, fileName), buf);
     } catch {}
 
-    // 2. Lưu vào /tmp để phục vụ ngay trên Vercel Serverless
     try {
       if (!fs.existsSync(TMP_IMAGES_DIR)) fs.mkdirSync(TMP_IMAGES_DIR, { recursive: true });
       fs.writeFileSync(path.join(TMP_IMAGES_DIR, fileName), buf);
     } catch {}
 
-    // 3. Nếu có Vercel Blob: lưu trữ CDN vĩnh viễn
     if (blobToken) {
       try {
         const blob = await put(`wedding/images/${fileName}`, buf, {
@@ -299,19 +394,20 @@ export async function saveUpload(buf: Buffer, originalName: string, sniffed: Sni
       }
     }
 
-    // 4. Nếu có GITHUB_TOKEN: Tự động commit vào cả public/images và src/assets/images
-    if (githubToken) {
+    if (ghToken) {
       try {
         await syncFileToGitHub(
           `public/images/${fileName}`,
           buf,
-          `Thêm ảnh mới: ${originalName} vào public/images`
+          `Thêm ảnh mới: ${originalName} vào public/images`,
+          ghToken
         );
-        syncFileToGitHub(
+        await syncFileToGitHub(
           `src/assets/images/${fileName}`,
           buf,
-          `Đồng bộ ảnh mới: ${originalName} vào src/assets/images`
-        ).catch(() => {});
+          `Đồng bộ ảnh mới: ${originalName} vào src/assets/images`,
+          ghToken
+        );
       } catch (err) {
         console.warn('Lỗi commit ảnh lên GitHub:', err);
       }
@@ -320,7 +416,6 @@ export async function saveUpload(buf: Buffer, originalName: string, sniffed: Sni
     return `/images/${fileName}`;
   }
 
-  // Nếu là file nhạc audio
   if (sniffed.kind === 'audio') {
     try {
       if (!fs.existsSync(PUBLIC_AUDIO_DIR)) fs.mkdirSync(PUBLIC_AUDIO_DIR, { recursive: true });
@@ -345,17 +440,24 @@ export async function saveUpload(buf: Buffer, originalName: string, sniffed: Sni
           addRandomSuffix: false,
         });
         return blob.url;
-      } catch (err) {}
+      } catch {}
     }
 
-    if (githubToken) {
+    if (ghToken) {
       try {
         await syncFileToGitHub(
           `public/audio/${fileName}`,
           buf,
-          `Thêm nhạc mới: ${originalName} vào public/audio`
+          `Thêm nhạc mới: ${originalName} vào public/audio`,
+          ghToken
         );
-      } catch (err) {}
+        await syncFileToGitHub(
+          `src/audio/${fileName}`,
+          buf,
+          `Đồng bộ nhạc mới: ${originalName} vào src/audio`,
+          ghToken
+        );
+      } catch {}
     }
 
     return `/audio/${fileName}`;

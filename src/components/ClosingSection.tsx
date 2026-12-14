@@ -17,9 +17,13 @@ export const ClosingSection: React.FC<ClosingSectionProps> = ({ config }) => {
           alt={`${couple.groomDisplayName} và ${couple.brideDisplayName} trong ảnh cưới`}
           loading="lazy"
           decoding="async"
-          src={closing.portraitUrl || '/src/assets/images/hero_wedding_couple_1793182915577.jpg'}
+          src={closing.portraitUrl || '/images/hero_wedding_couple_1793182915577.jpg'}
           onError={(e) => {
-            (e.target as HTMLImageElement).src = '/src/assets/images/hero_wedding_couple_1793182915577.jpg';
+            const img = e.target as HTMLImageElement;
+            if (!img.dataset.fallbackApplied) {
+              img.dataset.fallbackApplied = '1';
+              img.src = '/images/hero_wedding_couple_1793182915577.jpg';
+            }
           }}
         />
       </figure>

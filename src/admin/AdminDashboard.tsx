@@ -1,5 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { WeddingConfig, RSVPSubmission, WeddingWish, AdminStats, VisitAnalyticsSummary } from '../types/wedding';
+import {
+  WeddingConfig,
+  RSVPSubmission,
+  WeddingWish,
+  AdminStats,
+  VisitAnalyticsSummary,
+  StorageStatusInfo,
+} from '../types/wedding';
 import {
   LayoutDashboard,
   Users,
@@ -26,14 +33,23 @@ import {
   Volume2,
   Sparkles,
   Upload,
-  QrCode,
   CreditCard,
   Heart,
   BarChart3,
   TrendingUp,
   Eye,
   GitBranch,
+  AlertTriangle,
+  ShieldCheck,
+  Navigation,
 } from 'lucide-react';
+import {
+  normalizeMapEmbedUrl,
+  normalizeDirectionsUrl,
+  extractIframeSrc,
+  isShortGoogleMapsUrl,
+  buildFallbackDirectionsUrl,
+} from '../utils/googleMaps';
 
 interface AdminDashboardProps {
   token: string;
@@ -69,6 +85,7 @@ interface ImageFieldProps {
   value: string;
   onChange: (url: string) => void;
   token: string;
+  githubToken?: string;
   placeholder?: string;
 }
 
@@ -130,7 +147,8 @@ const ImageFieldWithUpload: React.FC<ImageFieldProps> = ({
   value,
   onChange,
   token,
-  placeholder = 'https://... hoặc /uploads/...',
+  githubToken,
+  placeholder = 'https://... hoặc /images/...',
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -146,13 +164,18 @@ const ImageFieldWithUpload: React.FC<ImageFieldProps> = ({
     try {
       // Nén ảnh thông minh trước khi gửi
       const readyBlob = await compressImageIfNeeded(file);
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${token}`,
+      };
+      if (githubToken) {
+        headers['X-GitHub-Token'] = githubToken;
+      }
+
       const res = await fetch(
         `/api/admin/upload?kind=image&name=${encodeURIComponent(file.name)}`,
         {
           method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers,
           body: readyBlob,
         }
       );
@@ -254,19 +277,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [rsvpSearch, setRsvpSearch] = useState('');
   const [rsvpFilter, setRsvpFilter] = useState<'all' | 'attending' | 'not_attending'>('all');
 
-  // GitHub sync state
+  // GitHub sync & storage status state
+  const [storageStatus, setStorageStatus] = useState<StorageStatusInfo | null>(null);
   const [githubTokenInput, setGithubTokenInput] = useState('');
   const [syncingGithub, setSyncingGithub] = useState(false);
   const [syncMessage, setSyncMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Wishes filter state
+  const [wishFilter, setWishFilter] = useState<'all' | 'pending' | 'approved' | 'hidden'>('all');
 
   // Change Password State
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [passwordMsg, setPasswordMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Audio Preview State in Admin
+  // Audio Preview & Upload State in Admin
   const [audioPreviewing, setAudioPreviewing] = useState(false);
   const [adminAudio, setAdminAudio] = useState<HTMLAudioElement | null>(null);
+  const [audioUploading, setAudioUploading] = useState(false);
+  const [audioUploadError, setAudioUploadError] = useState<string | null>(null);
+  const audioFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Google Maps resolver & preview status
+  const [mapResolving, setMapResolving] = useState(false);
+  const [mapStatusMsg, setMapStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const buildAdminHeaders = (extra: Record<string, string> = {}) => {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+      ...extra,
+    };
+    const trimmedGh = githubTokenInput.trim();
+    if (trimmedGh) {
+      headers['X-GitHub-Token'] = trimmedGh;
+    }
+    return headers;
+  };
 
   // Fetch initial data
   const fetchData = async () => {
@@ -297,6 +343,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setAnalytics(analyticsData);
       }
 
+      // 2c. Storage / GitHub Sync Status
+      const storageRes = await fetch('/api/admin/storage-status', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (storageRes.ok) {
+        const sData = await storageRes.json();
+        if (sData?.storage) setStorageStatus(sData.storage);
+      }
+
       // 3. RSVPs
       const rsvpRes = await fetch('/api/admin/rsvp', {
         headers: { Authorization: `Bearer ${token}` },
@@ -325,34 +380,141 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     fetchData();
   }, [token]);
 
+  // Phân giải link Google Maps (bao gồm link rút gọn maps.app.goo.gl hoặc mã <iframe>)
+  const handleResolveMapInput = async (rawInput: string, sourceField: 'embed' | 'directions') => {
+    const trimmed = rawInput.trim();
+    if (!trimmed || !config) {
+      setMapStatusMsg({ type: 'error', text: 'Vui lòng dán link Google Maps hoặc mã <iframe> trước khi kiểm tra.' });
+      return;
+    }
+
+    setMapResolving(true);
+    setMapStatusMsg(null);
+    try {
+      const res = await fetch('/api/admin/resolve-map-url', {
+        method: 'POST',
+        headers: buildAdminHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ input: trimmed }),
+      });
+      const text = await res.text();
+      let data: any = {};
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        throw new Error('Máy chủ trả về phản hồi không hợp lệ.');
+      }
+      if (!res.ok) {
+        throw new Error(data.error || 'Không thể kiểm tra link Google Maps.');
+      }
+
+      const nextVenue = { ...config.venue };
+      if (sourceField === 'embed') {
+        if (data.embedUrl) nextVenue.mapEmbedUrl = data.embedUrl;
+        if (!nextVenue.directionsUrl && data.directionsUrl) nextVenue.directionsUrl = data.directionsUrl;
+      } else {
+        if (data.directionsUrl) nextVenue.directionsUrl = data.directionsUrl;
+        if (data.embedUrl) nextVenue.mapEmbedUrl = data.embedUrl;
+      }
+
+      setConfig({ ...config, venue: nextVenue });
+      const coordNote = data.coords ? ` (Tọa độ: ${data.coords.lat}, ${data.coords.lng})` : '';
+      setMapStatusMsg({
+        type: 'success',
+        text:
+          sourceField === 'directions'
+            ? `Đã kiểm tra link chỉ đường và đồng bộ khung bản đồ nhúng${coordNote}. Hãy bấm "Lưu Thay Đổi"!`
+            : `Đã trích xuất và kiểm tra bản đồ nhúng thành công${coordNote}. Hãy bấm "Lưu Thay Đổi"!`,
+      });
+    } catch (err: unknown) {
+      setMapStatusMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Lỗi kiểm tra link Google Maps.',
+      });
+    } finally {
+      setMapResolving(false);
+    }
+  };
+
   // Save Config handler
   const handleSaveConfig = async () => {
     if (!config) return;
     setSaving(true);
     setSaveMessage(null);
 
-    // Lưu ngay vào localStorage client để phản ánh tức thì trên toàn ứng dụng
     try {
-      localStorage.setItem('wedding_config_cached', JSON.stringify(config));
-    } catch {}
+      let preparedConfig: WeddingConfig = config;
+      const rawEmbed = (config.venue.mapEmbedUrl || '').trim();
+      let cleanEmbed = normalizeMapEmbedUrl(rawEmbed);
 
-    try {
+      // Nếu người dùng dán nhầm link rút gọn maps.app.goo.gl vào ô Embed -> tự động phân giải sang URL nhúng trước khi lưu
+      if (!cleanEmbed && isShortGoogleMapsUrl(rawEmbed)) {
+        try {
+          const resolveRes = await fetch('/api/admin/resolve-map-url', {
+            method: 'POST',
+            headers: buildAdminHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ input: rawEmbed }),
+          });
+          if (resolveRes.ok) {
+            const resolved = await resolveRes.json();
+            if (resolved.embedUrl) cleanEmbed = resolved.embedUrl;
+          }
+        } catch {}
+      }
+
+      const cleanDirections =
+        normalizeDirectionsUrl(config.venue.directionsUrl) ||
+        extractIframeSrc(config.venue.directionsUrl);
+
+      if (
+        cleanEmbed !== config.venue.mapEmbedUrl ||
+        cleanDirections !== config.venue.directionsUrl
+      ) {
+        preparedConfig = {
+          ...config,
+          venue: {
+            ...config.venue,
+            mapEmbedUrl: cleanEmbed || extractIframeSrc(rawEmbed) || config.venue.mapEmbedUrl,
+            directionsUrl: cleanDirections || config.venue.directionsUrl,
+          },
+        };
+        setConfig(preparedConfig);
+      }
+
+      // Lưu ngay vào localStorage client để phản ánh tức thì trên toàn ứng dụng
+      try {
+        localStorage.setItem('wedding_config_cached', JSON.stringify(preparedConfig));
+      } catch {}
+
       const res = await fetch('/api/config', {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(config),
+        headers: buildAdminHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(preparedConfig),
       });
 
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: any = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        throw new Error(`Lỗi máy chủ (${res.status}). Không thể lưu cấu hình.`);
+      }
+
       if (!res.ok) {
         throw new Error(data.error || 'Lỗi lưu cấu hình.');
       }
 
-      setSaveMessage({ type: 'success', text: 'Đã lưu mọi thay đổi thành công vào máy chủ và source code!' });
-      setTimeout(() => setSaveMessage(null), 4000);
+      if (data.config) {
+        setConfig(data.config);
+        try {
+          localStorage.setItem('wedding_config_cached', JSON.stringify(data.config));
+        } catch {}
+      }
+
+      setSaveMessage({
+        type: 'success',
+        text: data.message || 'Đã lưu mọi thay đổi thành công vào máy chủ và source code!',
+      });
+      setTimeout(() => setSaveMessage(null), 5000);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Không thể lưu thay đổi.';
       setSaveMessage({ type: 'error', text: msg });
@@ -368,10 +530,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const res = await fetch('/api/admin/sync-github', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        headers: buildAdminHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ githubToken: githubTokenInput.trim() || undefined }),
       });
 
@@ -390,6 +549,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  // Upload nhạc nền trực tiếp
+  const handleAudioUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !config) return;
+    setAudioUploading(true);
+    setAudioUploadError(null);
+    try {
+      const res = await fetch(`/api/admin/upload?kind=audio&name=${encodeURIComponent(file.name)}`, {
+        method: 'POST',
+        headers: buildAdminHeaders(),
+        body: file,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Không thể tải tệp nhạc lên.');
+      }
+      setConfig({
+        ...config,
+        music: { ...config.music, audioUrl: data.url },
+      });
+    } catch (err: unknown) {
+      setAudioUploadError(err instanceof Error ? err.message : 'Lỗi tải nhạc.');
+    } finally {
+      setAudioUploading(false);
+      if (audioFileInputRef.current) audioFileInputRef.current.value = '';
+    }
+  };
 
   // RSVP actions
   const handleDeleteRsvp = async (id: string) => {
@@ -397,18 +583,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const res = await fetch(`/api/admin/rsvp/${id}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: buildAdminHeaders(),
       });
       if (res.ok) {
         setRsvps((prev) => prev.filter((r) => r.id !== id));
       }
-    } catch (err) {
-      alert('Không thể xóa bản ghi.');
+    } catch {
+      setSaveMessage({ type: 'error', text: 'Không thể xóa bản ghi RSVP.' });
     }
   };
 
-  const handleExportRsvpCsv = () => {
-    window.open(`/api/admin/rsvp/export?token=${encodeURIComponent(token)}`, '_blank');
+  const handleExportRsvpCsv = async () => {
+    try {
+      const res = await fetch('/api/admin/rsvp/export', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error('Không thể xuất CSV');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'danh-sach-rsvp-dam-cuoi.csv';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch {
+      setSaveMessage({ type: 'error', text: 'Không thể xuất file danh sách RSVP.' });
+    }
   };
 
   const handleExportConfig = () => {
@@ -433,7 +635,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         const text = event.target?.result as string;
         const parsed = JSON.parse(text);
         if (!parsed.couple || !parsed.cover) {
-          alert('Tệp JSON không đúng định dạng cấu hình thiệp cưới.');
+          setSaveMessage({ type: 'error', text: 'Tệp JSON không đúng định dạng cấu hình thiệp cưới.' });
           return;
         }
         setConfig(parsed);
@@ -442,7 +644,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           text: 'Đã nhập cấu hình từ tệp thành công! Hãy bấm nút "Lưu Thay Đổi" để cập nhật lên máy chủ.',
         });
       } catch {
-        alert('Không thể đọc tệp JSON này. Vui lòng kiểm tra lại.');
+        setSaveMessage({ type: 'error', text: 'Không thể đọc tệp JSON này. Vui lòng kiểm tra lại.' });
       }
     };
     reader.readAsText(file);
@@ -454,10 +656,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const res = await fetch(`/api/admin/wishes/${id}/status`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        headers: buildAdminHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ status }),
       });
       if (res.ok) {
@@ -465,8 +664,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           prev.map((w) => (w.id === id ? { ...w, status } : w))
         );
       }
-    } catch (err) {
-      alert('Không thể cập nhật trạng thái lời chúc.');
+    } catch {
+      setSaveMessage({ type: 'error', text: 'Không thể cập nhật trạng thái lời chúc.' });
     }
   };
 
@@ -475,13 +674,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const res = await fetch(`/api/admin/wishes/${id}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: buildAdminHeaders(),
       });
       if (res.ok) {
         setWishes((prev) => prev.filter((w) => w.id !== id));
       }
-    } catch (err) {
-      alert('Không thể xóa lời chúc.');
+    } catch {
+      setSaveMessage({ type: 'error', text: 'Không thể xóa lời chúc.' });
     }
   };
 
@@ -524,7 +723,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setAudioPreviewing(true);
         audio.onended = () => setAudioPreviewing(false);
       }).catch((e) => {
-        alert('Không thể phát thử audio: ' + e.message);
+        setAudioUploadError('Không thể phát thử audio: ' + e.message);
       });
     }
   };
@@ -537,6 +736,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       </div>
     );
   }
+
+  const todayVnDate = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+
+  const [vnYearStr, vnMonthStr] = todayVnDate.split('-');
 
   const filteredRsvps = rsvps.filter((r) => {
     const matchesFilter =
@@ -551,6 +759,71 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     return matchesFilter && matchesSearch;
   });
+
+  const pendingWishesCount = wishes.filter((w) => w.status === 'pending').length;
+  const approvedWishesCount = wishes.filter((w) => w.status === 'approved').length;
+  const hiddenWishesCount = wishes.filter((w) => w.status === 'hidden').length;
+
+  const filteredWishes = wishes.filter((w) => {
+    if (wishFilter === 'all') return true;
+    return w.status === wishFilter;
+  });
+
+  const renderSyncBanner = (contextLabel: string) => {
+    const hasGitHub = storageStatus?.hasGitHub ?? false;
+    const hasRedis = storageStatus?.hasRedis ?? false;
+    const isVercel = storageStatus?.isVercel ?? false;
+
+    return (
+      <div
+        className={`p-4 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+          hasGitHub
+            ? 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
+            : 'bg-amber-50/90 border-amber-300 text-amber-950'
+        }`}
+      >
+        <div className="flex items-start gap-2.5">
+          {hasGitHub ? (
+            <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          )}
+          <div className="space-y-1">
+            <div className="font-bold flex flex-wrap items-center gap-2">
+              <span>Trạng thái đồng bộ ({contextLabel}):</span>
+              <span
+                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                  hasGitHub ? 'bg-emerald-700 text-white' : 'bg-amber-600 text-white'
+                }`}
+              >
+                {hasGitHub ? 'Đã bật tự động đồng bộ GitHub' : isVercel ? 'Chưa cài GITHUB_TOKEN trên Vercel' : 'Đang lưu nội bộ (Local)'}
+              </span>
+              {hasRedis && (
+                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-sky-700 text-white">
+                  Upstash Redis Active
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] leading-relaxed opacity-90">
+              {hasGitHub
+                ? 'Biến môi trường GITHUB_TOKEN đã sẵn sàng. Mọi lượt truy cập, RSVP, lời chúc và thay đổi cấu hình đều tự động ghi nhận & đồng bộ trực tiếp vào kho GitHub.'
+                : isVercel
+                ? 'Trên Vercel, hệ thống tệp tin là tạm thời (/tmp). Cần thêm GITHUB_TOKEN (và khuyến nghị thêm UPSTASH_REDIS_REST_URL) trong Vercel > Settings > Environment Variables để dữ liệu khách truy cập, RSVP và lời chúc tự động lưu vĩnh viễn về GitHub.'
+                : 'Đang chạy ở máy chủ nội bộ. Để tự động commit lên GitHub từ cả khách truy cập lẫn quản trị, hãy cấu hình GITHUB_TOKEN hoặc nhập PAT ở mục Đồng bộ Source.'}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('settings')}
+          className="px-3 py-1.5 rounded-lg bg-white hover:bg-neutral-100 text-neutral-800 border border-neutral-300 font-semibold text-[11px] shrink-0 cursor-pointer self-start sm:self-center"
+        >
+          Kiểm tra cấu hình Sync
+        </button>
+      </div>
+    );
+  };
 
   return (
     <div className="min-h-screen bg-neutral-100 flex flex-col md:flex-row text-neutral-800">
@@ -734,9 +1007,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <MessageSquare className="w-4 h-4 text-sky-600" />
                   </div>
                   <div className="text-2xl font-bold text-neutral-900">{wishes.length}</div>
-                  <div className="text-[11px] text-sky-600 mt-1">{wishes.filter((w) => w.status === 'pending').length} lời chúc chờ duyệt</div>
+                  <div className="text-[11px] text-sky-600 mt-1">{pendingWishesCount} lời chúc chờ duyệt</div>
                 </div>
               </div>
+
+              {renderSyncBanner('Tổng quan, Lượt truy cập, RSVP & Lời chúc')}
 
               {/* Row 2: Visit Analytics quick cards */}
               <div className="bg-gradient-to-r from-amber-50/70 to-rose-50/70 p-5 rounded-2xl border border-[#c79a55]/40 shadow-xs">
@@ -876,6 +1151,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 </div>
 
+                {renderSyncBanner('Lượt truy cập khách xem thiệp')}
+
                 {/* 4 Cards: Ngày, Tháng, Năm, Tổng */}
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   <div className="p-4 bg-gradient-to-br from-rose-50 to-amber-50 rounded-xl border border-rose-200/80">
@@ -886,7 +1163,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div className="text-3xl font-extrabold text-[#710001]">
                       {analytics?.todayVisits ?? stats?.todayVisits ?? 0}
                     </div>
-                    <div className="text-[11px] text-neutral-600 mt-1">Lượt xem trong ngày</div>
+                    <div className="text-[11px] text-neutral-600 mt-1">Ngày {todayVnDate} (VN)</div>
                   </div>
 
                   <div className="p-4 bg-gradient-to-br from-amber-50 to-yellow-50 rounded-xl border border-amber-200/80">
@@ -897,7 +1174,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div className="text-3xl font-extrabold text-neutral-900">
                       {analytics?.thisMonthVisits ?? stats?.thisMonthVisits ?? 0}
                     </div>
-                    <div className="text-[11px] text-neutral-600 mt-1">Tháng {new Date().getMonth() + 1}/{new Date().getFullYear()}</div>
+                    <div className="text-[11px] text-neutral-600 mt-1">Tháng {Number(vnMonthStr)}/{vnYearStr}</div>
                   </div>
 
                   <div className="p-4 bg-gradient-to-br from-emerald-50 to-teal-50 rounded-xl border border-emerald-200/80">
@@ -908,7 +1185,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div className="text-3xl font-extrabold text-emerald-800">
                       {analytics?.thisYearVisits ?? stats?.thisYearVisits ?? 0}
                     </div>
-                    <div className="text-[11px] text-emerald-700 mt-1">Năm {new Date().getFullYear()}</div>
+                    <div className="text-[11px] text-emerald-700 mt-1">Năm {vnYearStr}</div>
                   </div>
 
                   <div className="p-4 bg-gradient-to-br from-neutral-50 to-neutral-100 rounded-xl border border-neutral-300">
@@ -947,7 +1224,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       analytics.byDate.map((item, index) => {
                         const maxCount = Math.max(...analytics.byDate.map((d) => d.count), 1);
                         const pct = Math.min(Math.round((item.count / maxCount) * 100), 100);
-                        const isToday = item.date === new Date().toISOString().slice(0, 10);
+                        const isToday = item.date === todayVnDate;
 
                         return (
                           <div
@@ -1247,6 +1524,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-neutral-700 mb-1">
+                    Dòng chữ trên nắp phong bì (Top Flap)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.cover.topFlapLabel ?? 'Thiệp Mời Thành Hôn'}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        cover: { ...config.cover, topFlapLabel: e.target.value },
+                      })
+                    }
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-neutral-700 mb-1">
                     Nhãn lời mời thiệp
                   </label>
                   <input
@@ -1256,6 +1550,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       setConfig({
                         ...config,
                         cover: { ...config.cover, invitationLabel: e.target.value },
+                      })
+                    }
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-neutral-700 mb-1">
+                    Tiêu đề xưng hô (Ví dụ: Trân trọng kính mời:)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.cover.guestGreetingLabel ?? 'Trân trọng kính mời:'}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        cover: { ...config.cover, guestGreetingLabel: e.target.value },
                       })
                     }
                     className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
@@ -1298,7 +1609,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 <div>
                   <label className="block text-xs font-medium text-neutral-700 mb-1">
-                    Chữ trên nút bấm
+                    Chữ trên nút bấm mở thiệp
                   </label>
                   <input
                     type="text"
@@ -1307,6 +1618,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       setConfig({
                         ...config,
                         cover: { ...config.cover, coverButtonText: e.target.value },
+                      })
+                    }
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-neutral-700 mb-1">
+                    Dòng gợi ý dưới nút bấm
+                  </label>
+                  <input
+                    type="text"
+                    value={config.cover.coverHintText ?? 'Chạm vào dấu sáp hoặc nút để mở thiệp'}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        cover: { ...config.cover, coverHintText: e.target.value },
                       })
                     }
                     className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
@@ -1342,6 +1670,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       })
                     }
                     token={token}
+                    githubToken={githubTokenInput.trim()}
                   />
                 </div>
               </div>
@@ -1406,6 +1735,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   />
                 </div>
 
+                <div>
+                  <label className="block text-xs font-medium text-neutral-700 mb-1">
+                    Chữ Hỷ con dấu Save the Date (Mặc định: 囍)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.hero.sealText ?? '囍'}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        hero: { ...config.hero, sealText: e.target.value },
+                      })
+                    }
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                  />
+                </div>
+
                 <div className="md:col-span-2">
                   <label className="block text-xs font-medium text-neutral-700 mb-1">
                     Câu châm ngôn tình yêu (Romantic Blessing Quote)
@@ -1435,6 +1781,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       })
                     }
                     token={token}
+                    githubToken={githubTokenInput.trim()}
                   />
                 </div>
 
@@ -1450,6 +1797,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       })
                     }
                     token={token}
+                    githubToken={githubTokenInput.trim()}
                   />
                 </div>
               </div>
@@ -1502,11 +1850,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         year: '2026',
                         title: 'Kỷ niệm mới',
                         description: 'Ghi lại kỷ niệm đáng nhớ của hai chúng mình...',
-                        imageUrl: '/uploads/doi-2-5b25dc2f.jpg',
+                        imageUrl: '/images/hero_wedding_couple_1793182915577.jpg',
                       };
                       setConfig({
                         ...config,
                         loveStory: {
+                          kicker: config.loveStory?.kicker || 'Our Love Story',
                           title: config.loveStory?.title || 'Câu Chuyện Tình Yêu',
                           subtitle: config.loveStory?.subtitle || '',
                           enabled: config.loveStory?.enabled ?? true,
@@ -1522,7 +1871,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-neutral-700 mb-1">
+                    Nhãn nhỏ (Kicker)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.loveStory?.kicker ?? 'Our Love Story'}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        loveStory: {
+                          ...(config.loveStory || { items: [], enabled: true, title: '', subtitle: '' }),
+                          kicker: e.target.value,
+                        },
+                      })
+                    }
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                  />
+                </div>
+
                 <div>
                   <label className="block text-xs font-medium text-neutral-700 mb-1">
                     Tiêu đề mục
@@ -1585,6 +1954,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           });
                         }}
                         token={token}
+                        githubToken={githubTokenInput.trim()}
                       />
                     </div>
 
@@ -1690,6 +2060,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-neutral-700 mb-1">
+                    Nhãn đầu mục (Top Badge)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.families.topBadge ?? 'Trân Trọng Báo Tin'}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        families: { ...config.families, topBadge: e.target.value },
+                      })
+                    }
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-neutral-700 mb-1">
                     Tiêu đề thư mời
                   </label>
                   <input
@@ -1733,6 +2120,91 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       setConfig({
                         ...config,
                         families: { ...config.families, guestName: e.target.value },
+                      })
+                    }
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-neutral-700 mb-1">
+                    Nhãn thông tin gia đình (Section Title)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.families.sectionTitle}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        families: { ...config.families, sectionTitle: e.target.value },
+                      })
+                    }
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-neutral-700 mb-1">
+                    Nhãn đại diện phụ huynh
+                  </label>
+                  <input
+                    type="text"
+                    value={config.families.representativeLabel ?? 'Đại diện'}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        families: { ...config.families, representativeLabel: e.target.value },
+                      })
+                    }
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-neutral-700 mb-1">
+                    Ký hiệu ngăn cách 2 tên (VD: &amp;)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.families.dividerText ?? '&'}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        families: { ...config.families, dividerText: e.target.value },
+                      })
+                    }
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-neutral-700 mb-1">
+                    Dòng nhỏ trên tiêu đề lễ
+                  </label>
+                  <input
+                    type="text"
+                    value={config.families.ceremonyKicker ?? 'Cùng chung vui trong buổi'}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        families: { ...config.families, ceremonyKicker: e.target.value },
+                      })
+                    }
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-neutral-700 mb-1">
+                    Tiêu đề Lễ Thành Hôn
+                  </label>
+                  <input
+                    type="text"
+                    value={config.families.ceremonyTitle}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        families: { ...config.families, ceremonyTitle: e.target.value },
                       })
                     }
                     className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
@@ -1934,6 +2406,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       })
                     }
                     token={token}
+                    githubToken={githubTokenInput.trim()}
                   />
 
                   <ImageFieldWithUpload
@@ -1947,6 +2420,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       })
                     }
                     token={token}
+                    githubToken={githubTokenInput.trim()}
                   />
 
                   <ImageFieldWithUpload
@@ -1960,6 +2434,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       })
                     }
                     token={token}
+                    githubToken={githubTokenInput.trim()}
                   />
                 </div>
               </div>
@@ -2013,6 +2488,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <span>Thêm mốc thời gian</span>
                   </button>
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1">
+                  Tiêu đề mục Lịch trình (Timeline Title)
+                </label>
+                <input
+                  type="text"
+                  value={config.timeline.title}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      timeline: { ...config.timeline, title: e.target.value },
+                    })
+                  }
+                  className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                />
               </div>
 
               <div className="space-y-3">
@@ -2144,7 +2636,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       })
                     }
                     token={token}
+                    githubToken={githubTokenInput.trim()}
                   />
+                  <div>
+                    <label className="block text-[11px] font-medium text-neutral-700 mb-1">
+                      Mô tả ảnh Chú Rể (Alt text)
+                    </label>
+                    <input
+                      type="text"
+                      value={config.portraits.groomAlt ?? ''}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          portraits: { ...config.portraits, groomAlt: e.target.value },
+                        })
+                      }
+                      className="w-full p-2 bg-white border border-neutral-300 rounded text-xs"
+                    />
+                  </div>
                 </div>
 
                 {/* Bride photo */}
@@ -2160,6 +2669,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       })
                     }
                     token={token}
+                    githubToken={githubTokenInput.trim()}
+                  />
+                  <div>
+                    <label className="block text-[11px] font-medium text-neutral-700 mb-1">
+                      Mô tả ảnh Cô Dâu (Alt text)
+                    </label>
+                    <input
+                      type="text"
+                      value={config.portraits.brideAlt ?? ''}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          portraits: { ...config.portraits, brideAlt: e.target.value },
+                        })
+                      }
+                      className="w-full p-2 bg-white border border-neutral-300 rounded text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="md:col-span-2 p-4 bg-neutral-50 rounded-lg border border-neutral-200">
+                  <ImageFieldWithUpload
+                    label="Nhành hoa trang trí mục Chân dung (Floral Decoration)"
+                    sizeHint="350x250 px (PNG trong suốt)"
+                    value={config.portraits.floralImageUrl || '/images/hero_floral_sprig_1793182914641.png'}
+                    onChange={(url) =>
+                      setConfig({
+                        ...config,
+                        portraits: { ...config.portraits, floralImageUrl: url },
+                      })
+                    }
+                    token={token}
+                    githubToken={githubTokenInput.trim()}
                   />
                 </div>
 
@@ -2210,6 +2752,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-neutral-700 mb-1">
+                    Tiêu đề mục Địa điểm
+                  </label>
+                  <input
+                    type="text"
+                    value={config.venue.heading}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        venue: { ...config.venue, heading: e.target.value },
+                      })
+                    }
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-neutral-700 mb-1">
+                    Nhãn thẻ bản đồ (Map Card Title)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.venue.mapCardTitle ?? 'Bản đồ vị trí tiệc cưới'}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        venue: { ...config.venue, mapCardTitle: e.target.value },
+                      })
+                    }
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-neutral-700 mb-1">
                     Tên địa điểm / Tư gia *
                   </label>
                   <input
@@ -2242,40 +2818,159 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   />
                 </div>
 
-                <div className="md:col-span-2">
+                <div>
                   <label className="block text-xs font-medium text-neutral-700 mb-1">
-                    URL Google Maps Embed (Iframe)
+                    Chữ huy hiệu góc bản đồ (Map Badge)
                   </label>
                   <input
                     type="text"
-                    value={config.venue.mapEmbedUrl}
+                    value={config.venue.mapBadgeText ?? 'Bản Đồ'}
                     onChange={(e) =>
                       setConfig({
                         ...config,
-                        venue: { ...config.venue, mapEmbedUrl: e.target.value },
+                        venue: { ...config.venue, mapBadgeText: e.target.value },
                       })
                     }
-                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-xs font-mono"
-                    placeholder="https://www.google.com/maps?q=...&output=embed"
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
                   />
                 </div>
 
-                <div className="md:col-span-2">
+                <div>
                   <label className="block text-xs font-medium text-neutral-700 mb-1">
-                    Đường dẫn chỉ đường (Google Maps Link)
+                    Chữ nút Chỉ đường (Directions Button)
                   </label>
                   <input
                     type="text"
-                    value={config.venue.directionsUrl}
+                    value={config.venue.directionsButtonText ?? 'Chỉ đường tới tiệc cưới'}
                     onChange={(e) =>
                       setConfig({
                         ...config,
-                        venue: { ...config.venue, directionsUrl: e.target.value },
+                        venue: { ...config.venue, directionsButtonText: e.target.value },
                       })
                     }
-                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-xs font-mono"
-                    placeholder="https://maps.google.com/?q=..."
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
                   />
+                </div>
+
+                <div className="md:col-span-2 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="block text-xs font-medium text-neutral-700">
+                      URL hoặc Mã nhúng &lt;iframe&gt; Google Maps Embed *
+                    </label>
+                    <button
+                      type="button"
+                      disabled={mapResolving}
+                      onClick={() => handleResolveMapInput(config.venue.mapEmbedUrl, 'embed')}
+                      className="px-2.5 py-1 bg-neutral-800 hover:bg-[#710001] text-white text-[11px] font-medium rounded transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {mapResolving ? 'Đang kiểm tra...' : 'Kiểm tra / Tách link iframe'}
+                    </button>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={config.venue.mapEmbedUrl}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      const extracted = extractIframeSrc(raw);
+                      const normalized = normalizeMapEmbedUrl(raw);
+                      const nextVal = normalized || extracted || raw;
+                      setConfig({
+                        ...config,
+                        venue: { ...config.venue, mapEmbedUrl: nextVal },
+                      });
+                      if (raw.includes('<iframe') && normalized) {
+                        setMapStatusMsg({
+                          type: 'success',
+                          text: 'Đã tự động tách link chuẩn từ mã <iframe> Google Maps. Hãy bấm "Lưu Thay Đổi"!',
+                        });
+                      }
+                    }}
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-xs font-mono"
+                    placeholder='Dán trực tiếp thẻ <iframe src="https://www.google.com/maps/embed?pb=..."></iframe> hoặc URL nhúng'
+                  />
+                  <p className="text-[11px] text-neutral-500">
+                    Mẹo: Bạn có thể dán nguyên đoạn mã <code className="bg-neutral-100 px-1 rounded">&lt;iframe ...&gt;&lt;/iframe&gt;</code> lấy từ Google Maps &gt; Chia sẻ &gt; Nhúng bản đồ, hệ thống sẽ tự tách đúng đường dẫn <code className="bg-neutral-100 px-1 rounded">src</code> để lưu và hiển thị chính xác.
+                  </p>
+                </div>
+
+                <div className="md:col-span-2 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="block text-xs font-medium text-neutral-700">
+                      Đường dẫn chỉ đường (Google Maps Link / maps.app.goo.gl) *
+                    </label>
+                    <button
+                      type="button"
+                      disabled={mapResolving}
+                      onClick={() => handleResolveMapInput(config.venue.directionsUrl, 'directions')}
+                      className="px-2.5 py-1 bg-[#710001] hover:bg-[#8e1012] text-white text-[11px] font-medium rounded transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {mapResolving ? 'Đang kiểm tra...' : 'Kiểm tra & Cập nhật bản đồ từ link này'}
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={config.venue.directionsUrl}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      const cleaned = normalizeDirectionsUrl(raw) || raw;
+                      setConfig({
+                        ...config,
+                        venue: { ...config.venue, directionsUrl: cleaned },
+                      });
+                    }}
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-xs font-mono"
+                    placeholder="https://maps.app.goo.gl/... hoặc https://www.google.com/maps/..."
+                  />
+                  {mapStatusMsg && (
+                    <div
+                      className={`p-2.5 rounded-lg text-[11px] border ${
+                        mapStatusMsg.type === 'success'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-rose-50 border-rose-200 text-rose-800'
+                      }`}
+                    >
+                      {mapStatusMsg.text}
+                    </div>
+                  )}
+                </div>
+
+                {/* Live Map Preview inside Admin */}
+                <div className="md:col-span-2 p-4 bg-neutral-50 border border-neutral-200 rounded-xl space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#710001] uppercase tracking-wider flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5" />
+                      <span>Xem trước Bản Đồ &amp; Nút Chỉ Đường</span>
+                    </span>
+                    <a
+                      href={
+                        normalizeDirectionsUrl(config.venue.directionsUrl) ||
+                        buildFallbackDirectionsUrl(config.venue.mapEmbedUrl, config.venue.venueAddress) ||
+                        'https://maps.google.com'
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#710001] hover:bg-[#8e1012] text-white text-[11px] font-semibold rounded-lg transition-colors"
+                    >
+                      <Navigation className="w-3 h-3" />
+                      <span>Thử mở Chỉ đường trên Google Maps</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                  <div className="w-full h-56 rounded-lg overflow-hidden border border-neutral-300 bg-white">
+                    {normalizeMapEmbedUrl(config.venue.mapEmbedUrl) ? (
+                      <iframe
+                        src={normalizeMapEmbedUrl(config.venue.mapEmbedUrl)}
+                        title="Xem trước bản đồ Google Maps"
+                        loading="lazy"
+                        referrerPolicy="no-referrer-when-downgrade"
+                        className="w-full h-full border-0"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-xs text-neutral-500 p-4 text-center">
+                        Chưa có URL nhúng bản đồ hợp lệ. Nếu bạn vừa dán link rút gọn <code className="mx-1 px-1 bg-neutral-200 rounded">maps.app.goo.gl</code>, hãy bấm &ldquo;Kiểm tra &amp; Cập nhật bản đồ từ link này&rdquo;.
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 <div className="md:col-span-2 pt-2 border-t border-neutral-100">
@@ -2290,6 +2985,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       })
                     }
                     token={token}
+                    githubToken={githubTokenInput.trim()}
                   />
                 </div>
               </div>
@@ -2379,7 +3075,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         ...config.gallery.items,
                         {
                           id: 'g-' + Date.now(),
-                          url: '/uploads/doi-2-5b25dc2f.jpg',
+                          url: '/images/hero_wedding_couple_1793182915577.jpg',
                           alt: 'Ảnh cưới mới',
                           caption: 'Khoảnh khắc đáng nhớ',
                           enabled: true,
@@ -2399,6 +3095,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1">
+                  Câu thơ / Dòng chữ trang trí trên Album ảnh (Gallery Heading)
+                </label>
+                <input
+                  type="text"
+                  value={config.gallery.heading ?? 'Hẹn một đời bình an bên nhau dưới ánh bình minh'}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      gallery: { ...config.gallery, heading: e.target.value },
+                    })
+                  }
+                  className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                />
+              </div>
+
+              <div>
                 <ImageFieldWithUpload
                   label="Ảnh nền lớn mờ ảo phía sau Album (Backdrop)"
                   sizeHint="1200x800 px (Ảnh ngang chất lượng cao)"
@@ -2410,6 +3123,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     })
                   }
                   token={token}
+                  githubToken={githubTokenInput.trim()}
                 />
               </div>
 
@@ -2448,6 +3162,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             });
                           }}
                           token={token}
+                          githubToken={githubTokenInput.trim()}
                         />
                       </div>
 
@@ -2560,7 +3275,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </label>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-neutral-700 mb-1">
+                    Nhãn nhỏ trên tiêu đề (Badge)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.banking?.cardBadge ?? 'Mừng Cưới'}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        banking: { ...(config.banking as any), cardBadge: e.target.value },
+                      })
+                    }
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                  />
+                </div>
+
                 <div>
                   <label className="block text-xs font-medium text-neutral-700 mb-1">
                     Tiêu đề chính mục
@@ -2704,6 +3436,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         })
                       }
                       token={token}
+                      githubToken={githubTokenInput.trim()}
                     />
                   </div>
                 </div>
@@ -2817,6 +3550,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         })
                       }
                       token={token}
+                      githubToken={githubTokenInput.trim()}
                     />
                   </div>
                 </div>
@@ -2859,6 +3593,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     })
                   }
                   token={token}
+                  githubToken={githubTokenInput.trim()}
                 />
 
                 <div>
@@ -2962,7 +3697,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <label className="block text-xs font-medium text-neutral-700 mb-1">
                     Đường dẫn Audio URL (MP3/OGG) *
                   </label>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <input
                       type="text"
                       value={config.music.audioUrl}
@@ -2972,9 +3707,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           music: { ...config.music, audioUrl: e.target.value },
                         })
                       }
-                      className="flex-1 p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm font-mono text-xs"
-                      placeholder="https://... hoặc /uploads/bai-hat.mp3"
+                      className="flex-1 min-w-[220px] p-2.5 bg-neutral-50 border border-neutral-300 rounded font-mono text-xs"
+                      placeholder="/audio/mai-mai-ben-nhau.mp3"
                     />
+                    <input
+                      ref={audioFileInputRef}
+                      type="file"
+                      accept="audio/*,.mp3,.ogg,.wav,.m4a"
+                      onChange={handleAudioUpload}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => audioFileInputRef.current?.click()}
+                      disabled={audioUploading}
+                      className="px-3.5 py-2 bg-[#710001] hover:bg-[#8e1012] text-white text-xs font-medium rounded transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <Upload className="w-4 h-4" />
+                      <span>{audioUploading ? 'Đang tải nhạc...' : 'Tải file nhạc mới'}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => toggleAudioPreview(config.music.audioUrl)}
@@ -2984,6 +3735,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <span>{audioPreviewing ? 'Tạm dừng nghe thử' : 'Nghe thử audio'}</span>
                     </button>
                   </div>
+                  <p className="text-[11px] text-neutral-500 mt-1.5">
+                    File nhạc tải lên sẽ được lưu vào thư mục <code className="bg-neutral-100 px-1 rounded">public/audio/</code> và <code className="bg-neutral-100 px-1 rounded">src/audio/</code> (đồng thời tự động đồng bộ GitHub nếu có token).
+                  </p>
+                  {audioUploadError && (
+                    <p className="text-[11px] text-rose-600 mt-1">{audioUploadError}</p>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
@@ -3060,7 +3817,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
 
                 <div className="space-y-4">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-neutral-700 mb-1">
+                        Nhãn trên tiêu đề (Kicker)
+                      </label>
+                      <input
+                        type="text"
+                        value={config.rsvp.kicker ?? 'R.S.V.P'}
+                        onChange={(e) =>
+                          setConfig({
+                            ...config,
+                            rsvp: { ...config.rsvp, kicker: e.target.value },
+                          })
+                        }
+                        className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-xs"
+                      />
+                    </div>
+
                     <div>
                       <label className="block text-xs font-medium text-neutral-700 mb-1">
                         Tiêu đề mục (Title)
@@ -3113,6 +3887,208 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       }
                       className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-xs"
                     />
+                  </div>
+
+                  {/* Card Thông tin & Ảnh minh họa RSVP */}
+                  <div className="p-4 bg-neutral-50 border border-neutral-200 rounded-xl space-y-4">
+                    <span className="text-xs font-bold text-[#710001] uppercase tracking-wider block">
+                      Khung Thông tin Lễ &amp; Nhãn Form RSVP
+                    </span>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium text-neutral-700 mb-1">
+                          Tiêu đề thẻ thông tin tiệc (Info Card Title)
+                        </label>
+                        <input
+                          type="text"
+                          value={config.rsvp.infoCardTitle ?? 'Thông tin lễ cưới'}
+                          onChange={(e) =>
+                            setConfig({
+                              ...config,
+                              rsvp: { ...config.rsvp, infoCardTitle: e.target.value },
+                            })
+                          }
+                          className="w-full p-2.5 bg-white border border-neutral-300 rounded text-xs"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-neutral-700 mb-1">
+                          Tiêu đề Form xác nhận (Form Title)
+                        </label>
+                        <input
+                          type="text"
+                          value={config.rsvp.formTitle ?? 'Thông tin khách mời'}
+                          onChange={(e) =>
+                            setConfig({
+                              ...config,
+                              rsvp: { ...config.rsvp, formTitle: e.target.value },
+                            })
+                          }
+                          className="w-full p-2.5 bg-white border border-neutral-300 rounded text-xs"
+                        />
+                      </div>
+
+                      <div className="md:col-span-2">
+                        <ImageFieldWithUpload
+                          label="Ảnh cặp đôi trong khung RSVP (RSVP Photo)"
+                          sizeHint="800x600 px"
+                          value={config.rsvp.photoUrl ?? '/images/hero_wedding_couple_1793182915577.jpg'}
+                          onChange={(url) =>
+                            setConfig({
+                              ...config,
+                              rsvp: { ...config.rsvp, photoUrl: url },
+                            })
+                          }
+                          token={token}
+                          githubToken={githubTokenInput.trim()}
+                        />
+                      </div>
+
+                      <div className="md:col-span-2">
+                        <label className="block text-xs font-medium text-neutral-700 mb-1">
+                          Dòng chú thích trên ảnh RSVP (Photo Caption)
+                        </label>
+                        <input
+                          type="text"
+                          value={config.rsvp.photoCaption ?? 'Chung vui cùng gia đình hai bên'}
+                          onChange={(e) =>
+                            setConfig({
+                              ...config,
+                              rsvp: { ...config.rsvp, photoCaption: e.target.value },
+                            })
+                          }
+                          className="w-full p-2.5 bg-white border border-neutral-300 rounded text-xs"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-neutral-700 mb-1">
+                          Nhãn bên Nhà Trai
+                        </label>
+                        <input
+                          type="text"
+                          value={config.rsvp.groomSideLabel ?? 'Khách Nhà Trai'}
+                          onChange={(e) =>
+                            setConfig({
+                              ...config,
+                              rsvp: { ...config.rsvp, groomSideLabel: e.target.value },
+                            })
+                          }
+                          className="w-full p-2.5 bg-white border border-neutral-300 rounded text-xs"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-neutral-700 mb-1">
+                          Nhãn bên Nhà Gái
+                        </label>
+                        <input
+                          type="text"
+                          value={config.rsvp.brideSideLabel ?? 'Khách Nhà Gái'}
+                          onChange={(e) =>
+                            setConfig({
+                              ...config,
+                              rsvp: { ...config.rsvp, brideSideLabel: e.target.value },
+                            })
+                          }
+                          className="w-full p-2.5 bg-white border border-neutral-300 rounded text-xs"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-neutral-700 mb-1">
+                          Nhãn Bạn chung
+                        </label>
+                        <input
+                          type="text"
+                          value={config.rsvp.mutualSideLabel ?? 'Bạn chung 2 bên'}
+                          onChange={(e) =>
+                            setConfig({
+                              ...config,
+                              rsvp: { ...config.rsvp, mutualSideLabel: e.target.value },
+                            })
+                          }
+                          className="w-full p-2.5 bg-white border border-neutral-300 rounded text-xs"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Quick Wishes gợi ý trong Form RSVP */}
+                  <div className="p-4 bg-neutral-50 border border-neutral-200 rounded-xl space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-bold text-neutral-800 uppercase tracking-wider block">
+                          Gợi ý câu chúc nhanh (Quick Wishes)
+                        </span>
+                        <span className="text-[11px] text-neutral-500">
+                          Hiển thị dưới dạng nút chọn nhanh để khách bấm chèn vào lời nhắn RSVP
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const current = config.rsvp.quickWishes ?? [
+                            'Chúc hai bạn trăm năm hạnh phúc!',
+                            'Chúc mừng hạnh phúc Hùng Phát & Anh Nhi!',
+                            'Hẹn gặp hai bạn trong ngày vui nhé!',
+                          ];
+                          setConfig({
+                            ...config,
+                            rsvp: { ...config.rsvp, quickWishes: [...current, ''] },
+                          });
+                        }}
+                        className="px-2.5 py-1.5 bg-[#710001] hover:bg-[#8e1012] text-white text-xs font-medium rounded cursor-pointer flex items-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Thêm câu gợi ý</span>
+                      </button>
+                    </div>
+                    <div className="space-y-2">
+                      {(config.rsvp.quickWishes ?? [
+                        'Chúc hai bạn trăm năm hạnh phúc!',
+                        'Chúc mừng hạnh phúc Hùng Phát & Anh Nhi!',
+                        'Hẹn gặp hai bạn trong ngày vui nhé!',
+                      ]).map((qw, qIdx) => {
+                        const arr = config.rsvp.quickWishes ?? [
+                          'Chúc hai bạn trăm năm hạnh phúc!',
+                          'Chúc mừng hạnh phúc Hùng Phát & Anh Nhi!',
+                          'Hẹn gặp hai bạn trong ngày vui nhé!',
+                        ];
+                        return (
+                          <div key={qIdx} className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={qw}
+                              onChange={(e) => {
+                                const updated = [...arr];
+                                updated[qIdx] = e.target.value;
+                                setConfig({
+                                  ...config,
+                                  rsvp: { ...config.rsvp, quickWishes: updated },
+                                });
+                              }}
+                              className="flex-1 p-2 bg-white border border-neutral-300 rounded text-xs"
+                              placeholder="Nhập câu chúc gợi ý..."
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const updated = arr.filter((_, i) => i !== qIdx);
+                                setConfig({
+                                  ...config,
+                                  rsvp: { ...config.rsvp, quickWishes: updated },
+                                });
+                              }}
+                              className="p-2 text-neutral-400 hover:text-rose-600 rounded cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   {/* Lời Cảm Ơn Từ Cô Dâu & Chú Rể */}
@@ -3290,6 +4266,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </button>
                 </div>
 
+                {renderSyncBanner('Danh sách RSVP xác nhận tham dự')}
+
                 {/* Filters & Search */}
                 <div className="flex flex-col sm:flex-row gap-3">
                   <div className="relative flex-1">
@@ -3388,94 +4366,278 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           {/* TAB 14: WISHES */}
           {activeTab === 'wishes' && (
-            <div className="bg-white p-6 rounded-xl border border-neutral-200 shadow-xs space-y-5">
-              <div className="flex items-center justify-between border-b pb-3">
-                <div>
-                  <h3 className="text-sm font-semibold uppercase tracking-wider text-[#710001]">
-                    Quản lý Sổ Lời Chúc ({wishes.length} lời chúc)
-                  </h3>
-                  <p className="text-xs text-neutral-500 mt-0.5">
-                    Kiểm duyệt và chọn lọc lời chúc hiển thị công khai trên thiệp cưới
-                  </p>
+            <div className="space-y-6">
+              {/* Card 1: Kiểm duyệt & danh sách lời chúc */}
+              <div className="bg-white p-6 rounded-xl border border-neutral-200 shadow-xs space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-3">
+                  <div>
+                    <h3 className="text-sm font-semibold uppercase tracking-wider text-[#710001]">
+                      Kiểm duyệt &amp; Quản lý Sổ Lời Chúc ({wishes.length} lời chúc)
+                    </h3>
+                    <p className="text-xs text-neutral-500 mt-0.5">
+                      Lời chúc khách mới gửi sẽ ở trạng thái Chờ duyệt cho đến khi bạn bấm Duyệt
+                    </p>
+                  </div>
+
+                  <label className="flex items-center gap-2 cursor-pointer text-xs font-medium text-neutral-700">
+                    <input
+                      type="checkbox"
+                      checked={config.wishes.requireApproval}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          wishes: { ...config.wishes, requireApproval: e.target.checked },
+                        })
+                      }
+                      className="rounded text-[#710001] w-4 h-4"
+                    />
+                    <span>Bắt buộc duyệt trước khi hiển thị (Bấm Lưu Thay Đổi nếu đổi)</span>
+                  </label>
                 </div>
 
-                <label className="flex items-center gap-2 cursor-pointer text-xs font-medium text-neutral-700">
-                  <input
-                    type="checkbox"
-                    checked={config.wishes.requireApproval}
-                    onChange={(e) =>
-                      setConfig({
-                        ...config,
-                        wishes: { ...config.wishes, requireApproval: e.target.checked },
-                      })
-                    }
-                    className="rounded text-[#710001] w-4 h-4"
-                  />
-                  <span>Bắt buộc duyệt trước khi hiển thị</span>
-                </label>
+                {renderSyncBanner('Sổ Lời Chúc Yêu Thương')}
+
+                {pendingWishesCount > 0 && (
+                  <div className="p-3 bg-amber-50 border border-amber-300 rounded-lg text-xs text-amber-900 flex items-center justify-between gap-2">
+                    <span>
+                      Hiện có <strong>{pendingWishesCount}</strong> lời chúc mới đang chờ bạn phê duyệt để hiển thị lên trang thiệp cưới.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setWishFilter('pending')}
+                      className="px-2.5 py-1 bg-[#710001] text-white rounded text-[11px] font-semibold cursor-pointer shrink-0"
+                    >
+                      Xem lời chúc chờ duyệt
+                    </button>
+                  </div>
+                )}
+
+                {/* Filter tabs */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { id: 'all', label: `Tất cả (${wishes.length})` },
+                    { id: 'pending', label: `Chờ duyệt (${pendingWishesCount})` },
+                    { id: 'approved', label: `Đã duyệt (${approvedWishesCount})` },
+                    { id: 'hidden', label: `Đang ẩn (${hiddenWishesCount})` },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setWishFilter(tab.id as any)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer border ${
+                        wishFilter === tab.id
+                          ? 'bg-[#710001] text-white border-[#710001]'
+                          : 'bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="space-y-3">
+                  {filteredWishes.length === 0 ? (
+                    <p className="text-center text-neutral-400 italic py-6 text-xs">
+                      Không có lời chúc nào trong mục này.
+                    </p>
+                  ) : (
+                    filteredWishes.map((wish) => (
+                      <div
+                        key={wish.id}
+                        className={`p-4 rounded-lg border flex flex-col md:flex-row justify-between items-start md:items-center gap-3 ${
+                          wish.status === 'pending'
+                            ? 'bg-amber-50/50 border-amber-200'
+                            : 'bg-neutral-50 border-neutral-200'
+                        }`}
+                      >
+                        <div className="flex-1">
+                          <div className="flex flex-wrap items-center gap-2 mb-1">
+                            <strong className="text-xs text-[#710001] font-bold">{wish.senderName}</strong>
+                            <span
+                              className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                                wish.status === 'approved'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : wish.status === 'pending'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-neutral-200 text-neutral-700'
+                              }`}
+                            >
+                              {wish.status === 'approved' ? 'Đã duyệt' : wish.status === 'pending' ? 'Chờ duyệt' : 'Đang ẩn'}
+                            </span>
+                            <span className="text-[10px] text-neutral-400">
+                              {new Date(wish.createdAt).toLocaleString('vi-VN')}
+                            </span>
+                          </div>
+                          <p className="text-xs text-neutral-700 italic">&ldquo;{wish.message}&rdquo;</p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 self-end md:self-center">
+                          {wish.status !== 'approved' && (
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateWishStatus(wish.id, 'approved')}
+                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs rounded transition-colors cursor-pointer flex items-center gap-1"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Duyệt</span>
+                            </button>
+                          )}
+
+                          {wish.status !== 'hidden' && (
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateWishStatus(wish.id, 'hidden')}
+                              className="px-2.5 py-1 bg-neutral-200 hover:bg-neutral-300 text-neutral-700 text-xs rounded transition-colors cursor-pointer"
+                            >
+                              Ẩn
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteWish(wish.id)}
+                            className="p-1 text-rose-600 hover:bg-rose-100 rounded cursor-pointer"
+                            title="Xóa lời chúc"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
 
-              <div className="space-y-3">
-                {wishes.length === 0 ? (
-                  <p className="text-center text-neutral-400 italic py-6">Chưa có lời chúc nào.</p>
-                ) : (
-                  wishes.map((wish) => (
-                    <div
-                      key={wish.id}
-                      className="p-4 bg-neutral-50 rounded-lg border border-neutral-200 flex flex-col md:flex-row justify-between items-start md:items-center gap-3"
-                    >
-                      <div className="flex-1">
-                        <div className="flex items-center gap-2 mb-1">
-                          <strong className="text-xs text-[#710001] font-bold">{wish.senderName}</strong>
-                          <span
-                            className={`text-[10px] px-2 py-0.2 rounded-full font-semibold ${
-                              wish.status === 'approved'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : wish.status === 'pending'
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-neutral-200 text-neutral-700'
-                            }`}
-                          >
-                            {wish.status === 'approved' ? 'Đã duyệt' : wish.status === 'pending' ? 'Chờ duyệt' : 'Đang ẩn'}
-                          </span>
-                          <span className="text-[10px] text-neutral-400">
-                            {new Date(wish.createdAt).toLocaleString('vi-VN')}
-                          </span>
-                        </div>
-                        <p className="text-xs text-neutral-700 italic">&ldquo;{wish.message}&rdquo;</p>
-                      </div>
+              {/* Card 2: Cấu hình chữ hiển thị trên mục Sổ Lời Chúc */}
+              <div className="bg-white p-6 rounded-xl border border-neutral-200 shadow-xs space-y-5">
+                <div className="flex items-center justify-between border-b pb-3">
+                  <div>
+                    <h3 className="text-sm font-semibold uppercase tracking-wider text-[#710001]">
+                      Tùy chỉnh nội dung hiển thị Sổ Lời Chúc
+                    </h3>
+                    <p className="text-xs text-neutral-500 mt-0.5">
+                      Chỉnh sửa tiêu đề, lời dẫn, nút viết lời chúc và hộp thoại gửi lời chúc trên trang công khai
+                    </p>
+                  </div>
+                  <label className="flex items-center gap-2 cursor-pointer text-xs font-medium text-neutral-700">
+                    <input
+                      type="checkbox"
+                      checked={config.wishes.enabled}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          wishes: { ...config.wishes, enabled: e.target.checked },
+                        })
+                      }
+                      className="rounded text-[#710001] w-4 h-4"
+                    />
+                    <span>Hiển thị mục Sổ Lời Chúc</span>
+                  </label>
+                </div>
 
-                      <div className="flex items-center gap-1.5 self-end md:self-center">
-                        {wish.status !== 'approved' && (
-                          <button
-                            onClick={() => handleUpdateWishStatus(wish.id, 'approved')}
-                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs rounded transition-colors cursor-pointer flex items-center gap-1"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Duyệt</span>
-                          </button>
-                        )}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-700 mb-1">
+                      Tiêu đề mục (Title)
+                    </label>
+                    <input
+                      type="text"
+                      value={config.wishes.title}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          wishes: { ...config.wishes, title: e.target.value },
+                        })
+                      }
+                      className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                    />
+                  </div>
 
-                        {wish.status !== 'hidden' && (
-                          <button
-                            onClick={() => handleUpdateWishStatus(wish.id, 'hidden')}
-                            className="px-2.5 py-1 bg-neutral-200 hover:bg-neutral-300 text-neutral-700 text-xs rounded transition-colors cursor-pointer"
-                          >
-                            Ẩn
-                          </button>
-                        )}
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-700 mb-1">
+                      Lời dẫn mô tả (Subtitle)
+                    </label>
+                    <input
+                      type="text"
+                      value={config.wishes.subtitle ?? 'Hãy để lại những lời chúc tốt đẹp nhất cho hai vợ chồng'}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          wishes: { ...config.wishes, subtitle: e.target.value },
+                        })
+                      }
+                      className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                    />
+                  </div>
 
-                        <button
-                          onClick={() => handleDeleteWish(wish.id)}
-                          className="p-1 text-rose-600 hover:bg-rose-100 rounded cursor-pointer"
-                          title="Xóa lời chúc"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                )}
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-700 mb-1">
+                      Chữ trên nút mở hộp thoại viết lời chúc
+                    </label>
+                    <input
+                      type="text"
+                      value={config.wishes.buttonText ?? 'Nhấn vào đây để viết lời chúc'}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          wishes: { ...config.wishes, buttonText: e.target.value },
+                        })
+                      }
+                      className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-700 mb-1">
+                      Tiêu đề danh sách lời chúc đã duyệt (Book Title)
+                    </label>
+                    <input
+                      type="text"
+                      value={config.wishes.bookTitle ?? 'Sổ lưu bút chúc phúc'}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          wishes: { ...config.wishes, bookTitle: e.target.value },
+                        })
+                      }
+                      className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-700 mb-1">
+                      Nhãn nhỏ hộp thoại gửi lời chúc (Modal Kicker)
+                    </label>
+                    <input
+                      type="text"
+                      value={config.wishes.modalKicker ?? 'Gửi lời chúc phúc'}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          wishes: { ...config.wishes, modalKicker: e.target.value },
+                        })
+                      }
+                      className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-700 mb-1">
+                      Tiêu đề hộp thoại gửi lời chúc (Modal Title)
+                    </label>
+                    <input
+                      type="text"
+                      value={config.wishes.modalTitle ?? 'Trăm năm hạnh phúc'}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          wishes: { ...config.wishes, modalTitle: e.target.value },
+                        })
+                      }
+                      className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                    />
+                  </div>
+                </div>
               </div>
             </div>
           )}
@@ -3540,6 +4702,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
 
                 <div>
+                  <label className="block text-xs font-medium text-neutral-700 mb-1">
+                    Mô tả khi chia sẻ link (Social Description)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={config.seo.socialDescription}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        seo: { ...config.seo, socialDescription: e.target.value },
+                      })
+                    }
+                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
+                  ></textarea>
+                </div>
+
+                <div>
                   <ImageFieldWithUpload
                     label="Ảnh xem trước khi chia sẻ link (OG Image URL)"
                     sizeHint="1200x630 px (Tỉ lệ chuẩn 1.91:1 khi chia sẻ Facebook/Zalo)"
@@ -3551,6 +4730,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       })
                     }
                     token={token}
+                    githubToken={githubTokenInput.trim()}
                   />
                 </div>
               </div>
@@ -3681,6 +4861,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div className={`p-3 rounded-lg border ${storageStatus?.hasGitHub ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'}`}>
+                    <span className="text-[11px] text-neutral-600 block">Biến GITHUB_TOKEN (Vercel/Server)</span>
+                    <strong className={storageStatus?.hasGitHub ? 'text-emerald-800' : 'text-amber-800'}>
+                      {storageStatus?.hasGitHub ? 'Đã cấu hình sẵn' : 'Chưa phát hiện trên Server'}
+                    </strong>
+                  </div>
+                  <div className={`p-3 rounded-lg border ${storageStatus?.hasRedis ? 'bg-emerald-50 border-emerald-200' : 'bg-neutral-50 border-neutral-200'}`}>
+                    <span className="text-[11px] text-neutral-600 block">Kho lưu trữ nhanh (Upstash Redis)</span>
+                    <strong className={storageStatus?.hasRedis ? 'text-emerald-800' : 'text-neutral-700'}>
+                      {storageStatus?.hasRedis ? 'Đang hoạt động' : 'Chưa cài (Tùy chọn)'}
+                    </strong>
+                  </div>
+                  <div className={`p-3 rounded-lg border ${storageStatus?.hasBlob ? 'bg-emerald-50 border-emerald-200' : 'bg-neutral-50 border-neutral-200'}`}>
+                    <span className="text-[11px] text-neutral-600 block">Kho ảnh CDN (Vercel Blob)</span>
+                    <strong className={storageStatus?.hasBlob ? 'text-emerald-800' : 'text-neutral-700'}>
+                      {storageStatus?.hasBlob ? 'Đang hoạt động' : 'Lưu vào GitHub & Data URI'}
+                    </strong>
+                  </div>
+                </div>
+
                 {syncMessage && (
                   <div
                     className={`p-3 text-xs rounded-lg ${
@@ -3706,14 +4907,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                   <div>
                     <label className="block text-xs font-medium text-neutral-700 mb-1">
-                      GitHub Personal Access Token (PAT)
+                      GitHub Personal Access Token (PAT - Chỉ dùng tạm trong phiên đăng nhập này)
                     </label>
                     <div className="flex flex-col sm:flex-row gap-2">
                       <input
                         type="password"
                         value={githubTokenInput}
                         onChange={(e) => setGithubTokenInput(e.target.value)}
-                        placeholder="ghp_... (để trống nếu đã cài biến môi trường GITHUB_TOKEN)"
+                        placeholder="ghp_... (để trống nếu đã cài biến môi trường GITHUB_TOKEN trên Vercel)"
                         className="flex-1 p-2.5 bg-neutral-50 border border-neutral-300 rounded text-xs font-mono"
                       />
                       <button
@@ -3727,26 +4928,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </button>
                     </div>
                     <span className="text-[11px] text-neutral-500 mt-1 block">
-                      💡 Mẹo: Bạn có thể cài đặt biến môi trường <code className="bg-neutral-100 px-1 py-0.5 rounded text-neutral-800 font-mono">GITHUB_TOKEN</code> trên Vercel để hệ thống tự động đồng bộ mỗi khi có khách gửi lời chúc, RSVP hay truy cập!
+                      💡 Để khách bên ngoài truy cập, gửi RSVP và Lời chúc tự động đồng bộ lên GitHub mà không cần nhập PAT tay, bắt buộc cài biến <code className="bg-neutral-100 px-1 py-0.5 rounded text-neutral-800 font-mono">GITHUB_TOKEN</code> trong Vercel &gt; Settings &gt; Environment Variables.
                     </span>
                   </div>
                 </div>
               </div>
 
-              {/* Card 4: Lưu ý lưu trữ ảnh vĩnh viễn trên Vercel */}
+              {/* Card 4: Lưu ý lưu trữ dữ liệu & ảnh vĩnh viễn trên Vercel */}
               <div className="bg-amber-50/60 p-6 rounded-xl border border-amber-200 shadow-xs space-y-3">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-[#710001] flex items-center gap-2">
-                  <span>💡</span> Lưu ý lưu trữ ảnh vĩnh viễn khi chạy trên Vercel &amp; GitHub
+                  <span>💡</span> Giải đáp về Vercel Environment Variables &amp; Lưu trữ vĩnh viễn
                 </h4>
                 <div className="text-xs text-neutral-700 leading-relaxed space-y-2">
                   <p>
-                    <strong>1. Ảnh tải lên qua Admin CMS:</strong> Hệ thống đã tự động kích hoạt tính năng nén ảnh thông minh và lưu dưới dạng <em>Base64 Data URI</em> trực tiếp vào cấu hình thiệp. Ảnh này tự thân hiển thị vĩnh viễn trên mọi thiết bị và trình duyệt mà không bao giờ bị mất khi Vercel khởi động lại.
+                    <strong>1. Có cần cài đặt Environment Variables trên Vercel không?</strong> <strong>CÓ (nên cài <code className="bg-amber-100 px-1 rounded font-mono">GITHUB_TOKEN</code>)</strong>. Lý do: Vercel chạy dạng serverless nên thư mục ổ đĩa chỉ là tạm thời (/tmp) và sẽ tự làm mới sau mỗi lần nghỉ. Cài <code className="bg-amber-100 px-1 rounded font-mono">GITHUB_TOKEN</code> giúp mọi lượt truy cập, RSVP, lời chúc và ảnh tải lên tự động đồng bộ trực tiếp về GitHub ngay lập tức.
                   </p>
                   <p>
-                    <strong>2. Muốn dùng kho lưu trữ CDN chuyên nghiệp (Khuyên dùng):</strong> Bạn vào trang quản lý dự án trên <strong>Vercel &gt; Storage &gt; Connect Store &gt; Blob (miễn phí)</strong> rồi bấm <em>Redeploy</em>. Mọi ảnh tải lên sau đó sẽ tự động được lưu trên CDN tốc độ cao của Vercel vĩnh viễn.
+                    <strong>2. Thêm Redis (khuyên dùng cho Lượt truy cập):</strong> Bạn có thể kết nối <strong>Upstash Redis</strong> miễn phí trên Vercel Marketplace (<code className="bg-amber-100 px-1 rounded font-mono">UPSTASH_REDIS_REST_URL</code> &amp; <code className="bg-amber-100 px-1 rounded font-mono">UPSTASH_REDIS_REST_TOKEN</code>) để đếm lượt xem theo thời gian thực cực nhanh kết hợp đồng bộ GitHub.
                   </p>
                   <p>
-                    <strong>3. Tự động đồng bộ lên GitHub (Tùy chọn):</strong> Nếu bạn thêm biến môi trường <code className="bg-amber-100 px-1 py-0.5 rounded text-neutral-800 font-mono">GITHUB_TOKEN</code> (Personal Access Token có quyền repo) vào Vercel Settings &gt; Environment Variables, mỗi khi bạn lưu thay đổi, hệ thống sẽ tự động commit tệp cấu hình và ảnh lên GitHub!
+                    <strong>3. Ảnh và nhạc tải lên qua Admin:</strong> Nếu có <code className="bg-amber-100 px-1 rounded font-mono">GITHUB_TOKEN</code> hoặc Vercel Blob (<code className="bg-amber-100 px-1 rounded font-mono">BLOB_READ_WRITE_TOKEN</code>), file ảnh/nhạc sẽ lưu thẳng vào <code className="bg-amber-100 px-1 rounded font-mono">public/images</code>, <code className="bg-amber-100 px-1 rounded font-mono">src/assets/images</code> và <code className="bg-amber-100 px-1 rounded font-mono">public/audio</code> / <code className="bg-amber-100 px-1 rounded font-mono">src/audio</code> trên GitHub.
                   </p>
                 </div>
               </div>
