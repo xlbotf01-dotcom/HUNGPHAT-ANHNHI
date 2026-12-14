@@ -38,32 +38,18 @@ export const defaultWeddingConfig: WeddingConfig = {
     "subtitle": "Hành trình từ hai người xa lạ đến ngày chung một mái nhà.",
     "items": [
       {
-        "id": "ls-1",
-        "year": "2022",
-        "title": "Lần Đầu Gặp Gỡ",
-        "description": "Một buổi chiều tình cờ tại góc quán quen, ánh mắt chạm nhau mở đầu cho một câu chuyện đẹp.",
-        "imageUrl": "/images/story_first_meet_1793182914773.jpg"
-      },
-      {
-        "id": "ls-2",
-        "year": "2025",
-        "title": "Khoảnh Khắc Cầu Hôn",
-        "description": "Dưới ánh hoàng hôn ấm áp bên bờ biển, chiếc nhẫn trao tay thay cho lời ước hẹn trăm năm.",
-        "imageUrl": "/images/story_proposal_1793182916832.jpg"
-      },
-      {
         "id": "ls-3",
         "year": "2026",
         "title": "Mùa Chung Đôi",
         "description": "Cùng nhau chuẩn bị cho ngày trọng đại, bước vào chặng đường hôn nhân ngập tràn hạnh phúc.",
-        "imageUrl": "/images/story_wedding_prewedding_1793182916346.jpg"
+        "imageUrl": "/images/1797076349618-6321059199277782030-632105-df10e10f.jpg"
       },
       {
         "id": "ls-4",
         "year": "2026",
         "title": "Chung Một Mái Nhà",
         "description": "Trở thành bạn đời của nhau trong sự chúc phúc trọn vẹn của hai bên gia đình và bè bạn.",
-        "imageUrl": "/images/hero_wedding_couple_1793182915577.jpg"
+        "imageUrl": "/images/1797076349531-6321059199277782030-632105-6576c8b5.jpg"
       }
     ]
   },
