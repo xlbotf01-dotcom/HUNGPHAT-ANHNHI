@@ -37,17 +37,31 @@
     "items": [
       {
         "id": "ls-3",
-        "year": "2026",
+        "year": "",
         "title": "Mùa Chung Đôi",
-        "description": "Cùng nhau chuẩn bị cho ngày trọng đại, bước vào chặng đường hôn nhân ngập tràn hạnh phúc.",
+        "description": "Cùng nhau chuẩn bị cho ngày trọng đại.",
         "imageUrl": "/images/1797076349618-6321059199277782030-632105-df10e10f.jpg"
       },
       {
         "id": "ls-4",
-        "year": "2026",
+        "year": "",
         "title": "Chung Một Mái Nhà",
-        "description": "Trở thành bạn đời của nhau trong sự chúc phúc trọn vẹn của hai bên gia đình và bè bạn.",
+        "description": "Trở thành bạn đời của nhau.",
         "imageUrl": "/images/1797076349531-6321059199277782030-632105-6576c8b5.jpg"
+      },
+      {
+        "id": "ls-1797252540146",
+        "year": "2026",
+        "title": "Kỷ niệm mới",
+        "description": "Ghi lại kỷ niệm đáng nhớ của hai chúng mình...",
+        "imageUrl": "/images/doi-6-581b5d2c.jpg"
+      },
+      {
+        "id": "ls-1797252546631",
+        "year": "2026",
+        "title": "Kỷ niệm mới",
+        "description": "Bước vào chặng đường hôn nhân ngập tràn hạnh phúc.",
+        "imageUrl": "/images/1797076349570-6321059199277782030-632105-0573a971.jpg"
       }
     ]
   },
