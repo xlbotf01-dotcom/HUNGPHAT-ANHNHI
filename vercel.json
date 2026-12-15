@@ -1,7 +1,9 @@
 {
+  "buildCommand": "vite build && cp dist/index.html dist/app.html && rm dist/index.html",
+  "outputDirectory": "dist",
   "functions": {
     "api/index.ts": {
-      "includeFiles": "{data/**,src/data/**,public/**}"
+      "includeFiles": "{data/**,src/data/**,public/**,dist/app.html}"
     }
   },
   "headers": [
@@ -29,7 +31,6 @@
     { "source": "/images/(.*)", "destination": "/api" },
     { "source": "/audio/(.*)", "destination": "/api" },
     { "source": "/uploads/(.*)", "destination": "/api" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/(.*)", "destination": "/api" }
   ]
 }
-

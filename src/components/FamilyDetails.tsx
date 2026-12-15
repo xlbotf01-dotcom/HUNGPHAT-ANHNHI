@@ -16,6 +16,66 @@ export const FamilyDetails: React.FC<FamilyDetailsProps> = ({ config }) => {
   const month = !isNaN(dateObj.getTime()) ? `Tháng ${String(dateObj.getMonth() + 1).padStart(2, '0')}` : 'Tháng 12';
   const year = !isNaN(dateObj.getTime()) ? `Năm ${dateObj.getFullYear()}` : 'Năm 2026';
 
+  const isBrideFirst = (couple.ceremonyType ?? 'vu_quy') === 'vu_quy';
+  const firstFullName = isBrideFirst ? couple.brideFullName : couple.groomFullName;
+  const secondFullName = isBrideFirst ? couple.groomFullName : couple.brideFullName;
+
+  const groomFamilyCard = (
+    <article className="family-card p-5 sm:p-6 rounded-2xl bg-[#fffaf5] border border-[#c79a55]/40 text-center flex flex-col justify-between shadow-xs hover:border-[#710001]/60 transition-colors">
+      <div>
+        <span className="text-[11px] font-['Tahoma',sans-serif] font-bold uppercase tracking-widest text-[#c79a55] block mb-1">
+          {families.representativeLabel || 'Đại Diện'}
+        </span>
+        <h4 className="text-xl sm:text-2xl font-['Tahoma',sans-serif] font-bold text-[#710001] mb-3">
+          {families.groomFamilyHeading || 'Nhà Trai'}
+        </h4>
+
+        <div className="space-y-1 mb-4 font-['Be_Vietnam_Pro',sans-serif]">
+          {families.groomParents && families.groomParents.map((parent, idx) => (
+            <p key={idx} className="text-sm sm:text-base font-semibold text-[#421212]">
+              {parent}
+            </p>
+          ))}
+        </div>
+      </div>
+
+      <address className="not-italic text-xs text-[#421212]/80 font-['Be_Vietnam_Pro',sans-serif] pt-3 border-t border-[#c79a55]/25 flex items-center justify-center gap-1.5">
+        <MapPin className="w-3.5 h-3.5 text-[#710001] shrink-0" />
+        <span>
+          {families.groomAddress?.split('\n').join(' - ')}
+        </span>
+      </address>
+    </article>
+  );
+
+  const brideFamilyCard = (
+    <article className="family-card p-5 sm:p-6 rounded-2xl bg-[#fffaf5] border border-[#c79a55]/40 text-center flex flex-col justify-between shadow-xs hover:border-[#710001]/60 transition-colors">
+      <div>
+        <span className="text-[11px] font-['Tahoma',sans-serif] font-bold uppercase tracking-widest text-[#c79a55] block mb-1">
+          {families.representativeLabel || 'Đại Diện'}
+        </span>
+        <h4 className="text-xl sm:text-2xl font-['Tahoma',sans-serif] font-bold text-[#710001] mb-3">
+          {families.brideFamilyHeading || 'Nhà Gái'}
+        </h4>
+
+        <div className="space-y-1 mb-4 font-['Be_Vietnam_Pro',sans-serif]">
+          {families.brideParents && families.brideParents.map((parent, idx) => (
+            <p key={idx} className="text-sm sm:text-base font-semibold text-[#421212]">
+              {parent}
+            </p>
+          ))}
+        </div>
+      </div>
+
+      <address className="not-italic text-xs text-[#421212]/80 font-['Be_Vietnam_Pro',sans-serif] pt-3 border-t border-[#c79a55]/25 flex items-center justify-center gap-1.5">
+        <MapPin className="w-3.5 h-3.5 text-[#710001] shrink-0" />
+        <span>
+          {families.brideAddress?.split('\n').join(' - ')}
+        </span>
+      </address>
+    </article>
+  );
+
   return (
     <section className="details-section relative py-16 px-4 md:px-8 bg-[#fffaf5] text-[#421212] overflow-hidden" aria-labelledby="invitation-title">
       <div className="absolute inset-0 bg-[radial-gradient(#c79a5520_1px,transparent_1px)] [background-size:24px_24px] pointer-events-none opacity-40" />
@@ -57,73 +117,25 @@ export const FamilyDetails: React.FC<FamilyDetailsProps> = ({ config }) => {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8 relative">
-            <article className="family-card p-5 sm:p-6 rounded-2xl bg-[#fffaf5] border border-[#c79a55]/40 text-center flex flex-col justify-between shadow-xs hover:border-[#710001]/60 transition-colors">
-              <div>
-                <span className="text-[11px] font-['Tahoma',sans-serif] font-bold uppercase tracking-widest text-[#c79a55] block mb-1">
-                  {families.representativeLabel || 'Đại Diện'}
-                </span>
-                <h4 className="text-xl sm:text-2xl font-['Tahoma',sans-serif] font-bold text-[#710001] mb-3">
-                  {families.groomFamilyHeading || 'Nhà Trai'}
-                </h4>
-
-                <div className="space-y-1 mb-4 font-['Be_Vietnam_Pro',sans-serif]">
-                  {families.groomParents && families.groomParents.map((parent, idx) => (
-                    <p key={idx} className="text-sm sm:text-base font-semibold text-[#421212]">
-                      {parent}
-                    </p>
-                  ))}
-                </div>
-              </div>
-
-              <address className="not-italic text-xs text-[#421212]/80 font-['Be_Vietnam_Pro',sans-serif] pt-3 border-t border-[#c79a55]/25 flex items-center justify-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-[#710001] shrink-0" />
-                <span>
-                  {families.groomAddress?.split('\n').join(' - ')}
-                </span>
-              </address>
-            </article>
+            {isBrideFirst ? brideFamilyCard : groomFamilyCard}
 
             <div className="hidden md:flex absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[#710001] text-[#e7c988] items-center justify-center text-sm font-bold shadow-lg border-2 border-[#e7c988] z-10 pointer-events-none">
               {cover.sealText || '囍'}
             </div>
 
-            <article className="family-card p-5 sm:p-6 rounded-2xl bg-[#fffaf5] border border-[#c79a55]/40 text-center flex flex-col justify-between shadow-xs hover:border-[#710001]/60 transition-colors">
-              <div>
-                <span className="text-[11px] font-['Tahoma',sans-serif] font-bold uppercase tracking-widest text-[#c79a55] block mb-1">
-                  {families.representativeLabel || 'Đại Diện'}
-                </span>
-                <h4 className="text-xl sm:text-2xl font-['Tahoma',sans-serif] font-bold text-[#710001] mb-3">
-                  {families.brideFamilyHeading || 'Nhà Gái'}
-                </h4>
-
-                <div className="space-y-1 mb-4 font-['Be_Vietnam_Pro',sans-serif]">
-                  {families.brideParents && families.brideParents.map((parent, idx) => (
-                    <p key={idx} className="text-sm sm:text-base font-semibold text-[#421212]">
-                      {parent}
-                    </p>
-                  ))}
-                </div>
-              </div>
-
-              <address className="not-italic text-xs text-[#421212]/80 font-['Be_Vietnam_Pro',sans-serif] pt-3 border-t border-[#c79a55]/25 flex items-center justify-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-[#710001] shrink-0" />
-                <span>
-                  {families.brideAddress?.split('\n').join(' - ')}
-                </span>
-              </address>
-            </article>
+            {isBrideFirst ? groomFamilyCard : brideFamilyCard}
           </div>
         </div>
 
         <div className="py-4 my-6 text-center border-y border-[#c79a55]/30 bg-[#fffdfa] rounded-xl flex items-center justify-center gap-3 sm:gap-6 flex-wrap">
           <span className="text-xl sm:text-2xl font-['Tahoma',sans-serif] font-bold text-[#710001]">
-            {couple.groomFullName}
+            {firstFullName}
           </span>
           <span className="w-8 h-8 rounded-full bg-[#710001]/10 text-[#710001] flex items-center justify-center text-sm font-serif italic font-bold">
             &amp;
           </span>
           <span className="text-xl sm:text-2xl font-['Tahoma',sans-serif] font-bold text-[#710001]">
-            {couple.brideFullName}
+            {secondFullName}
           </span>
         </div>
 
@@ -146,7 +158,7 @@ export const FamilyDetails: React.FC<FamilyDetailsProps> = ({ config }) => {
           </span>
 
           <h3 className="text-2xl sm:text-3xl font-['Tahoma',sans-serif] font-bold text-[#710001] uppercase tracking-wide mb-4">
-            {families.ceremonyTitle || 'Lễ Tân Hôn'}
+            {families.ceremonyTitle || (isBrideFirst ? 'Lễ Vu Quy' : 'Lễ Đính Hôn')}
           </h3>
 
           <div className="inline-flex flex-col items-center justify-center gap-1.5 px-8 py-3 rounded-2xl bg-[#710001]/5 border border-[#710001]/15 mb-6">

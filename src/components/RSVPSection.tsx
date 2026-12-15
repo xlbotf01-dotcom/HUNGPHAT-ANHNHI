@@ -80,15 +80,21 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
 
   if (!rsvp.enabled) return null;
 
+  const isBrideFirst = (couple.ceremonyType ?? 'vu_quy') === 'vu_quy';
+  const firstDisplayName = isBrideFirst ? couple.brideDisplayName : couple.groomDisplayName;
+  const secondDisplayName = isBrideFirst ? couple.groomDisplayName : couple.brideDisplayName;
+  const firstFullName = isBrideFirst ? couple.brideFullName : couple.groomFullName;
+  const secondFullName = isBrideFirst ? couple.groomFullName : couple.brideFullName;
+
   const quickWishes =
     rsvp.quickWishes && rsvp.quickWishes.length > 0 ? rsvp.quickWishes : DEFAULT_QUICK_WISHES;
 
   const googleCalendarUrl = buildGoogleCalendarUrl(
     couple.weddingDate,
     couple.weddingTime,
-    `Đám Cưới ${couple.groomDisplayName} & ${couple.brideDisplayName}`,
-    `Lễ thành hôn & tiệc mừng của ${couple.groomFullName} và ${couple.brideFullName}`,
-    venue.venueAddress || families.brideAddress || families.groomAddress || 'Xuân Lộc, Đồng Nai'
+    `Đám Cưới ${firstDisplayName} & ${secondDisplayName}`,
+    `Lễ thành hôn & tiệc mừng của ${firstFullName} và ${secondFullName}`,
+    venue.venueAddress || (isBrideFirst ? families.brideAddress || families.groomAddress : families.groomAddress || families.brideAddress) || 'Xuân Lộc, Đồng Nai'
   );
 
   const safeDirectionsUrl =
@@ -190,7 +196,7 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
               <div className="aspect-[4/3] rounded-2xl overflow-hidden mb-6 border border-[#c79a55]/40 shadow-inner relative group">
                 <img
                   src={rsvp.photoUrl || '/images/hero_wedding_couple_1793182915577.jpg'}
-                  alt={`${couple.groomDisplayName} và ${couple.brideDisplayName}`}
+                  alt={`${firstDisplayName} và ${secondDisplayName}`}
                   loading="lazy"
                   decoding="async"
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
@@ -206,7 +212,7 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
                 <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex items-end p-4">
                   <div className="text-white text-xs font-['Be_Vietnam_Pro',sans-serif]">
                     <p className="font-['Tahoma',sans-serif] font-bold text-sm text-[#e7c988]">
-                      {couple.groomDisplayName} &amp; {couple.brideDisplayName}
+                      {firstDisplayName} &amp; {secondDisplayName}
                     </p>
                     <p className="opacity-80">{rsvp.photoCaption || 'Rất hân hạnh được đón tiếp Quý khách'}</p>
                   </div>
@@ -227,7 +233,7 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
                 </p>
                 <div className="flex justify-end items-center gap-1.5 text-[11px] font-['Tahoma',sans-serif] font-bold text-[#e7c988]">
                   <span>Thân thương,</span>
-                  <span className="text-white">{couple.groomDisplayName} &amp; {couple.brideDisplayName}</span>
+                  <span className="text-white">{firstDisplayName} &amp; {secondDisplayName}</span>
                   <Heart className="w-3 h-3 text-red-400 fill-current" />
                 </div>
               </div>
@@ -392,8 +398,17 @@ export const RSVPSection: React.FC<RSVPSectionProps> = ({ config }) => {
                         onChange={(e) => setSide(e.target.value as 'groom' | 'bride' | 'mutual')}
                         className="w-full px-3.5 py-2.5 rounded-xl bg-[#1f0505] border border-[#c79a55]/40 text-white text-xs focus:outline-none focus:border-[#e7c988] font-['Be_Vietnam_Pro',sans-serif]"
                       >
-                        <option value="groom">{rsvp.groomSideLabel || 'Nhà Trai (Ấp Lò Than)'}</option>
-                        <option value="bride">{rsvp.brideSideLabel || 'Nhà Gái (Ấp Việt Kiều)'}</option>
+                        {isBrideFirst ? (
+                          <>
+                            <option value="bride">{rsvp.brideSideLabel || 'Nhà Gái (Ấp Việt Kiều)'}</option>
+                            <option value="groom">{rsvp.groomSideLabel || 'Nhà Trai (Ấp Lò Than)'}</option>
+                          </>
+                        ) : (
+                          <>
+                            <option value="groom">{rsvp.groomSideLabel || 'Nhà Trai (Ấp Lò Than)'}</option>
+                            <option value="bride">{rsvp.brideSideLabel || 'Nhà Gái (Ấp Việt Kiều)'}</option>
+                          </>
+                        )}
                         <option value="mutual">{rsvp.mutualSideLabel || 'Bạn chung của cả hai'}</option>
                       </select>
                     </div>

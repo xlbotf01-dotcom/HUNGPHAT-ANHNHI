@@ -12,19 +12,23 @@ export const BankingSection: React.FC<BankingSectionProps> = ({ config }) => {
 
   if (!banking || !banking.enabled) return null;
 
-  // Chọn tài khoản đang được bật hiển thị (1 Mã QR)
-  const account = banking.groom?.enabled
-    ? banking.groom
-    : banking.bride?.enabled
-    ? banking.bride
-    : banking.groom || banking.bride;
+  // Chọn tài khoản đang được bật hiển thị (1 Mã QR) theo thứ tự ưu tiên nghi lễ nếu cả hai cùng bật
+  const isBrideFirst = (couple.ceremonyType ?? 'vu_quy') === 'vu_quy';
+  const primaryAccount = isBrideFirst ? banking.bride : banking.groom;
+  const secondaryAccount = isBrideFirst ? banking.groom : banking.bride;
+  const account = primaryAccount?.enabled
+    ? primaryAccount
+    : secondaryAccount?.enabled
+    ? secondaryAccount
+    : primaryAccount || secondaryAccount;
+  const isUsingBrideAccount = account === banking.bride;
   const bankName = account.bankName || 'Vietcombank';
   const accountNumber = account.accountNumber || '1029384756';
   const accountHolder =
     account.accountHolder ||
-    (banking.bride?.enabled && !banking.groom?.enabled ? couple.brideFullName : couple.groomFullName) ||
+    (isUsingBrideAccount ? couple.brideFullName : couple.groomFullName) ||
     'VĂN HÙNG PHÁT';
-  const qrUrl = account.qrImageUrl || `https://img.vietqr.io/image/VCB-${accountNumber}-compact2.png?amount=0&addInfo=Mung%20Cuoi%20Hung%20Phat%20Anh%20Nhi&accountName=${encodeURIComponent(accountHolder)}`;
+  const qrUrl = account.qrImageUrl || `https://img.vietqr.io/image/VCB-${accountNumber}-compact2.png?amount=0&addInfo=Mung%20Cuoi&accountName=${encodeURIComponent(accountHolder)}`;
 
   const copyToClipboard = () => {
     if (!accountNumber) return;

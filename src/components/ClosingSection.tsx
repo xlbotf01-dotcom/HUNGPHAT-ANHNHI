@@ -14,7 +14,7 @@ export const ClosingSection: React.FC<ClosingSectionProps> = ({ config }) => {
     <section className="closing-section" aria-labelledby="closing-title">
       <figure className="closing-portrait">
         <img
-          alt={`${couple.groomDisplayName} và ${couple.brideDisplayName} trong ảnh cưới`}
+          alt={`${(couple.ceremonyType ?? 'vu_quy') === 'vu_quy' ? `${couple.brideDisplayName} và ${couple.groomDisplayName}` : `${couple.groomDisplayName} và ${couple.brideDisplayName}`} trong ảnh cưới`}
           loading="lazy"
           decoding="async"
           src={closing.portraitUrl || '/images/hero_wedding_couple_1793182915577.jpg'}

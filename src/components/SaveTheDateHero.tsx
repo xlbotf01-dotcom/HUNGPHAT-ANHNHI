@@ -18,6 +18,10 @@ export const SaveTheDateHero: React.FC<SaveTheDateHeroProps> = ({ config }) => {
       }).replace(/\//g, '.')
     : '26.12.2026';
 
+  const isBrideFirst = (couple.ceremonyType ?? 'vu_quy') === 'vu_quy';
+  const firstDisplayName = isBrideFirst ? couple.brideDisplayName : couple.groomDisplayName;
+  const secondDisplayName = isBrideFirst ? couple.groomDisplayName : couple.brideDisplayName;
+
   return (
     <section className="hero-section" aria-labelledby="couple-names">
       <img
@@ -37,9 +41,9 @@ export const SaveTheDateHero: React.FC<SaveTheDateHeroProps> = ({ config }) => {
 
       <div className="hero-names">
         <h1 id="couple-names">
-          <span>{couple.groomDisplayName}</span>
+          <span>{firstDisplayName}</span>
           <b>&amp;</b>
-          <span>{couple.brideDisplayName}</span>
+          <span>{secondDisplayName}</span>
         </h1>
       </div>
 
@@ -55,7 +59,9 @@ export const SaveTheDateHero: React.FC<SaveTheDateHeroProps> = ({ config }) => {
 
       <div className="hero-ribbon">
         <span className="hero-happiness" aria-hidden="true">{hero.sealText || cover.sealText || '囍'}</span>
-        <strong className="hero-ceremony-label font-['Tahoma',sans-serif] uppercase tracking-wider">{hero.ceremonyLabel || 'Lễ vu quy'}</strong>
+        <strong className="hero-ceremony-label font-['Tahoma',sans-serif] uppercase tracking-wider">
+          {hero.ceremonyLabel || (isBrideFirst ? 'Lễ vu quy' : 'Lễ đính hôn')}
+        </strong>
       </div>
 
       <p className="hero-blessing">{hero.blessingQuote}</p>

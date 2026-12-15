@@ -1,6 +1,6 @@
 import express, { Request, Response } from 'express';
 import path from 'path';
-import app from './backend/app.js';
+import app, { renderHtmlWithSeo } from './backend/app.js';
 
 const PORT = process.env.PORT || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
@@ -16,11 +16,11 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    // In production: serve dist
+    // In production: serve static assets, and inject live SEO tags into HTML responses
     const distPath = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    app.use(express.static(distPath, { index: false }));
+    app.get('*', (req: Request, res: Response) => {
+      void renderHtmlWithSeo(req, res);
     });
   }
 

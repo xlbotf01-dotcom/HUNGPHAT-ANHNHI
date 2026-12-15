@@ -1,11 +1,31 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import { defineConfig, Plugin } from 'vite';
+import { injectSeoIntoHtml } from './backend/seoHtml';
+
+function weddingSeoHtmlPlugin(): Plugin {
+  return {
+    name: 'wedding-seo-html',
+    transformIndexHtml(html) {
+      try {
+        const configPath = path.resolve(process.cwd(), 'data', 'wedding-config.json');
+        if (fs.existsSync(configPath)) {
+          const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+          return injectSeoIntoHtml(html, config);
+        }
+      } catch {
+        // Fallback to index.html as-is
+      }
+      return html;
+    },
+  };
+}
 
 export default defineConfig(() => {
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), weddingSeoHtmlPlugin()],
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname ?? process.cwd(), '.'),

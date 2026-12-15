@@ -165,15 +165,24 @@ export const InvitationCover: React.FC<InvitationCoverProps> = ({ config, isOpen
         </div>
 
         <div className="relative z-20 flex flex-col items-center text-center px-4 sm:px-12 pt-28 sm:pt-34 pb-8 max-w-xl mx-auto w-full">
-          <p className="text-[11px] sm:text-xs font-['Tahoma',sans-serif] uppercase tracking-[0.28em] font-semibold text-[#710001] mb-2">
-            {cover.invitationLabel || 'Thiệp Mời Lễ Thành Hôn'}
-          </p>
+          {(() => {
+            const isBrideFirst = (couple.ceremonyType ?? 'vu_quy') === 'vu_quy';
+            const firstDisplayName = isBrideFirst ? couple.brideDisplayName : couple.groomDisplayName;
+            const secondDisplayName = isBrideFirst ? couple.groomDisplayName : couple.brideDisplayName;
+            return (
+              <>
+                <p className="text-[11px] sm:text-xs font-['Tahoma',sans-serif] uppercase tracking-[0.28em] font-semibold text-[#710001] mb-2">
+                  {cover.invitationLabel || (isBrideFirst ? 'Thiệp Mời Lễ Vu Quy' : 'Thiệp Mời Lễ Đính Hôn')}
+                </p>
 
-          <h1 className="font-['Dancing_Script',cursive] text-4xl sm:text-6xl font-bold text-[#710001] tracking-tight my-1 flex items-center justify-center gap-2.5 sm:gap-4">
-            <span className="whitespace-nowrap">{couple.groomDisplayName}</span>
-            <span className="text-[#c79a55] font-['Playfair_Display',serif] text-2xl sm:text-3xl font-normal">&amp;</span>
-            <span className="whitespace-nowrap">{couple.brideDisplayName}</span>
-          </h1>
+                <h1 className="font-['Dancing_Script',cursive] text-4xl sm:text-6xl font-bold text-[#710001] tracking-tight my-1 flex items-center justify-center gap-2.5 sm:gap-4">
+                  <span className="whitespace-nowrap">{firstDisplayName}</span>
+                  <span className="text-[#c79a55] font-['Playfair_Display',serif] text-2xl sm:text-3xl font-normal">&amp;</span>
+                  <span className="whitespace-nowrap">{secondDisplayName}</span>
+                </h1>
+              </>
+            );
+          })()}
 
           <div className="mt-2.5 inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#710001]/10 border border-[#c79a55]/40 text-[#710001] text-xs sm:text-sm font-['Playfair_Display',serif] font-bold">
             <span>{couple.weddingTime || '11:30'}</span>

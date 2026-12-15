@@ -108,7 +108,8 @@ export const VenueSection: React.FC<VenueSectionProps> = ({ config }) => {
         {/* Couple Portrait Card */}
         <figure className="address-portrait rounded-2xl overflow-hidden shadow-lg border border-[#c79a55]/40 mb-8 max-w-md mx-auto aspect-[4/5] bg-neutral-100">
           <img
-            alt={`${couple.groomDisplayName} và ${couple.brideDisplayName} trong ảnh cưới`}
+            key={portraitSrc}
+            alt={`${(couple.ceremonyType ?? 'vu_quy') === 'vu_quy' ? `${couple.brideDisplayName} và ${couple.groomDisplayName}` : `${couple.groomDisplayName} và ${couple.brideDisplayName}`} trong ảnh cưới`}
             loading="lazy"
             src={portraitSrc}
             className="w-full h-full object-cover"

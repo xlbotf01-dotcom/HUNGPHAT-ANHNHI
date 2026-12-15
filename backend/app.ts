@@ -42,6 +42,7 @@ import {
   githubToken,
   githubRepo,
 } from './storage.js';
+import { injectSeoIntoHtml } from './seoHtml.js';
 
 dotenv.config();
 
@@ -188,6 +189,25 @@ async function getConfig(forceFresh = false): Promise<WeddingConfig> {
   return mergeWeddingConfig(stored);
 }
 
+async function syncIndexHtmlSeo(config: WeddingConfig, explicitToken?: string) {
+  try {
+    const indexPath = path.resolve(process.cwd(), 'index.html');
+    if (!fs.existsSync(indexPath)) return;
+    const rawHtml = fs.readFileSync(indexPath, 'utf-8');
+    const updatedHtml = injectSeoIntoHtml(rawHtml, config);
+    if (updatedHtml !== rawHtml) {
+      await writeSourceFile(
+        'index.html',
+        updatedHtml,
+        'Đồng bộ thẻ SEO / OpenGraph vào index.html qua Admin CMS [skip ci]',
+        explicitToken
+      );
+    }
+  } catch {
+    // Bỏ qua nếu không thể đọc index.html trên serverless
+  }
+}
+
 async function saveConfig(config: WeddingConfig, explicitToken?: string) {
   await writeJSON('wedding-config', config, explicitToken, 'Đồng bộ cấu hình thiệp cưới vào data/wedding-config.json');
 
@@ -198,6 +218,8 @@ async function saveConfig(config: WeddingConfig, explicitToken?: string) {
     'Đồng bộ cấu hình thiệp cưới vào source code qua Admin CMS',
     explicitToken
   );
+
+  await syncIndexHtmlSeo(config, explicitToken);
 }
 
 // ---------------- RSVP ----------------
@@ -270,20 +292,12 @@ async function getVisits(forceFresh = false): Promise<VisitDataStore> {
 }
 
 async function saveVisits(visits: VisitDataStore, explicitToken?: string) {
-  // Dùng [skip ci] để khi đồng bộ lượt truy cập lên GitHub không làm Vercel tự build lại liên tục
+  // Chỉ lưu vào Redis + data/wedding-visits.json để tránh ghi đè src/data/defaultVisits.ts liên tục gây xung đột Git
   await writeJSON(
     'wedding-visits',
     visits,
     explicitToken,
     'Cập nhật thống kê lượt truy cập website [skip ci]'
-  );
-
-  const tsCode = `import { VisitDataStore } from '../types/wedding';\n\nexport const defaultWeddingVisits: VisitDataStore = ${JSON.stringify(visits, null, 2)};\n`;
-  await writeSourceFile(
-    'src/data/defaultVisits.ts',
-    tsCode,
-    'Cập nhật thống kê lượt truy cập website vào source code [skip ci]',
-    explicitToken
   );
 }
 
@@ -1085,6 +1099,8 @@ app.post('/api/admin/sync-github', requireAdmin, async (req: Request, res: Respo
       ),
     ]);
 
+    await syncIndexHtmlSeo(config, token);
+
     const okCount = results.filter(Boolean).length;
     if (okCount === 0) {
       return res.status(400).json({
@@ -1102,6 +1118,57 @@ app.post('/api/admin/sync-github', requireAdmin, async (req: Request, res: Respo
     res.status(500).json({ error: msg });
   }
 });
+
+// Phục vụ HTML kèm thẻ SEO & OpenGraph mới nhất (cho Zalo, Facebook, Google & trình duyệt)
+export async function renderHtmlWithSeo(req: Request, res: Response) {
+  try {
+    const candidates = [
+      path.resolve(process.cwd(), 'dist', 'app.html'),
+      path.resolve(process.cwd(), 'dist', 'index.html'),
+      path.resolve(process.cwd(), 'index.html'),
+    ];
+    const htmlPath = candidates.find((p) => fs.existsSync(p));
+    if (!htmlPath) {
+      return res.status(404).send('Not Found');
+    }
+
+    const template = fs.readFileSync(htmlPath, 'utf-8');
+    const config = await getConfig();
+
+    const forwardedProto = typeof req.headers['x-forwarded-proto'] === 'string'
+      ? req.headers['x-forwarded-proto'].split(',')[0].trim()
+      : '';
+    const proto = forwardedProto || req.protocol || 'https';
+    const forwardedHost = typeof req.headers['x-forwarded-host'] === 'string'
+      ? req.headers['x-forwarded-host'].split(',')[0].trim()
+      : '';
+    const host = forwardedHost || req.get('host') || '';
+    const originUrl = host ? `${proto}://${host}` : undefined;
+    const pageUrl = originUrl ? `${originUrl}${req.originalUrl || '/'}` : undefined;
+
+    const finalHtml = injectSeoIntoHtml(template, config, { originUrl, pageUrl });
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+    return res.status(200).send(finalHtml);
+  } catch {
+    return res.status(500).send('Internal Server Error');
+  }
+}
+
+const STATIC_EXT_REGEX = /\.(js|mjs|css|map|png|jpg|jpeg|webp|gif|svg|ico|mp3|wav|ogg|m4a|woff|woff2|ttf|eot|json|txt|xml)$/i;
+
+if (process.env.VERCEL) {
+  app.get('*', (req: Request, res: Response, next: NextFunction) => {
+    if (
+      req.path.startsWith('/api/') ||
+      req.path === '/api' ||
+      STATIC_EXT_REGEX.test(req.path)
+    ) {
+      return next();
+    }
+    return void renderHtmlWithSeo(req, res);
+  });
+}
 
 // Xử lý lỗi chung
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

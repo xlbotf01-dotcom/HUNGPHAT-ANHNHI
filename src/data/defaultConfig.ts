@@ -2,6 +2,7 @@ import { WeddingConfig } from '../types/wedding';
 
 export const defaultWeddingConfig: WeddingConfig = {
   "couple": {
+    "ceremonyType": "vu_quy",
     "groomDisplayName": "Hùng Phát",
     "brideDisplayName": "Anh Nhi",
     "groomFullName": "Văn Hùng Phát",

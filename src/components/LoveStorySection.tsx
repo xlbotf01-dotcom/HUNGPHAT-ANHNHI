@@ -76,10 +76,12 @@ export const LoveStorySection: React.FC<LoveStorySectionProps> = ({ config }) =>
                       </div>
                     </div>
 
-                    <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-[#710001]/85 text-[#fff0e7] text-[11px] font-['Tahoma',sans-serif] font-bold shadow-md backdrop-blur-xs flex items-center gap-1">
-                      <Calendar className="w-3 h-3 text-[#e7c988]" />
-                      <span>{item.year}</span>
-                    </div>
+                    {item.year?.trim() && (
+                      <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-[#710001]/85 text-[#fff0e7] text-[11px] font-['Tahoma',sans-serif] font-bold shadow-md backdrop-blur-xs flex items-center gap-1">
+                        <Calendar className="w-3 h-3 text-[#e7c988]" />
+                        <span>{item.year.trim()}</span>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -131,9 +133,11 @@ export const LoveStorySection: React.FC<LoveStorySectionProps> = ({ config }) =>
 
             <div className="p-5 bg-white border-t border-[#c79a55]/30 text-left">
               <div className="flex items-center gap-2 mb-1">
-                <span className="px-2.5 py-0.5 rounded-full bg-[#710001]/10 text-[#710001] text-xs font-['Tahoma',sans-serif] font-bold">
-                  Năm {selectedPhoto.year}
-                </span>
+                {selectedPhoto.year?.trim() && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#710001]/10 text-[#710001] text-xs font-['Tahoma',sans-serif] font-bold">
+                    Năm {selectedPhoto.year.trim()}
+                  </span>
+                )}
                 <h4 className="text-lg font-['Tahoma',sans-serif] font-bold text-[#710001]">
                   {selectedPhoto.title}
                 </h4>

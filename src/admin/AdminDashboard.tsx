@@ -204,13 +204,13 @@ const ImageFieldWithUpload: React.FC<ImageFieldProps> = ({
         </span>
       </div>
 
-      <div className="flex gap-2">
+      <div className="flex flex-wrap sm:flex-nowrap gap-2">
         <input
           type="text"
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
-          className="flex-1 p-2 bg-neutral-50 border border-neutral-300 rounded text-xs text-neutral-800 font-mono"
+          className="min-w-0 flex-1 p-2 bg-neutral-50 border border-neutral-300 rounded text-xs text-neutral-800 font-mono"
         />
 
         <input
@@ -225,7 +225,7 @@ const ImageFieldWithUpload: React.FC<ImageFieldProps> = ({
           type="button"
           disabled={uploading}
           onClick={() => fileInputRef.current?.click()}
-          className="px-3 py-2 bg-neutral-800 hover:bg-[#710001] text-white text-xs font-medium rounded transition-colors cursor-pointer flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+          className="relative z-10 px-3 py-2 bg-neutral-800 hover:bg-[#710001] text-white text-xs font-medium rounded transition-colors cursor-pointer flex items-center gap-1.5 shrink-0 disabled:opacity-50"
           title="Chọn tệp ảnh từ máy tính hoặc điện thoại"
         >
           <Upload className="w-3.5 h-3.5" />
@@ -521,6 +521,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSelectCeremonyType = (nextType: 'vu_quy' | 'dinh_hon') => {
+    if (!config) return;
+    const swapCeremonyWord = (text: string | undefined, target: 'vu_quy' | 'dinh_hon'): string | undefined => {
+      if (!text) return text;
+      if (target === 'vu_quy') {
+        return text
+          .replace(/Lễ\s*[Đđ]ính\s*[Hh]ôn/gi, (m) => (m[0] === 'L' ? 'Lễ ' : 'lễ ') + (m.includes('Đ') ? 'Vu Quy' : 'vu quy'))
+          .replace(/đính hôn/gi, 'vu quy');
+      }
+      return text
+        .replace(/Lễ\s*[Vv]u\s*[Qq]uy/gi, (m) => (m[0] === 'L' ? 'Lễ ' : 'lễ ') + (m.includes('V') ? 'Đính Hôn' : 'đính hôn'))
+        .replace(/vu quy/gi, 'đính hôn');
+    };
+
+    setConfig({
+      ...config,
+      couple: { ...config.couple, ceremonyType: nextType },
+      cover: {
+        ...config.cover,
+        invitationLabel: swapCeremonyWord(config.cover.invitationLabel, nextType) || config.cover.invitationLabel,
+      },
+      hero: {
+        ...config.hero,
+        ceremonyLabel: swapCeremonyWord(config.hero.ceremonyLabel, nextType) || config.hero.ceremonyLabel,
+      },
+      families: {
+        ...config.families,
+        ceremonyTitle: swapCeremonyWord(config.families.ceremonyTitle, nextType) || config.families.ceremonyTitle,
+      },
+      seo: {
+        ...config.seo,
+        socialTitle: swapCeremonyWord(config.seo.socialTitle, nextType) || config.seo.socialTitle,
+      },
+    });
   };
 
   // Đồng bộ tức thì lên GitHub
@@ -1070,12 +1106,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="bg-white p-6 rounded-xl border border-neutral-200 shadow-xs">
                 <div className="flex items-center justify-between pb-4 mb-4 border-b border-neutral-100">
                   <div>
-                    <h3 className="text-base font-serif font-bold text-neutral-900">
-                      Thiệp cưới: {config.couple.groomDisplayName} &amp; {config.couple.brideDisplayName}
-                    </h3>
-                    <p className="text-xs text-neutral-500">
-                      Hôn lễ vào lúc {config.couple.weddingTime} · Ngày {config.couple.weddingDate}
-                    </p>
+                    {(() => {
+                      const isBrideFirst = (config.couple.ceremonyType ?? 'vu_quy') === 'vu_quy';
+                      const firstName = isBrideFirst ? config.couple.brideDisplayName : config.couple.groomDisplayName;
+                      const secondName = isBrideFirst ? config.couple.groomDisplayName : config.couple.brideDisplayName;
+                      return (
+                        <>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-base font-serif font-bold text-neutral-900">
+                              Thiệp cưới: {firstName} &amp; {secondName}
+                            </h3>
+                            <span className="px-2 py-0.5 rounded bg-[#710001]/10 text-[#710001] text-[11px] font-semibold">
+                              {isBrideFirst ? 'Lễ Vu Quy (Nhà Gái trước)' : 'Lễ Đính Hôn (Nhà Trai trước)'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-neutral-500 mt-0.5">
+                            Hôn lễ vào lúc {config.couple.weddingTime} · Ngày {config.couple.weddingDate}
+                          </p>
+                        </>
+                      );
+                    })()}
                   </div>
                   <button
                     onClick={onViewPublic}
@@ -1382,121 +1432,211 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
 
           {/* TAB 2: COUPLE */}
-          {activeTab === 'couple' && (
-            <div className="bg-white p-6 rounded-xl border border-neutral-200 shadow-xs space-y-5">
-              <h3 className="text-sm font-semibold uppercase tracking-wider text-[#710001] border-b pb-2">
-                Thông tin cô dâu và chú rể
-              </h3>
+          {activeTab === 'couple' && (() => {
+            const ceremonyType = config.couple.ceremonyType ?? 'vu_quy';
+            const isBrideFirst = ceremonyType === 'vu_quy';
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-neutral-700 mb-1">
-                    Tên hiển thị Chú Rể (trên thiệp) *
-                  </label>
-                  <input
-                    type="text"
-                    value={config.couple.groomDisplayName}
-                    onChange={(e) =>
-                      setConfig({
-                        ...config,
-                        couple: { ...config.couple, groomDisplayName: e.target.value },
-                      })
-                    }
-                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm text-neutral-900"
-                    placeholder="Ví dụ: Hùng Phát"
-                  />
+            const groomDisplayField = (
+              <div key="groomDisplay">
+                <label className="flex items-center justify-between text-xs font-medium text-neutral-700 mb-1">
+                  <span>Tên hiển thị Chú Rể (trên thiệp) *</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-600 font-semibold">
+                    {isBrideFirst ? 'Vị trí #2 (Sau)' : 'Vị trí #1 (Trước)'}
+                  </span>
+                </label>
+                <input
+                  type="text"
+                  value={config.couple.groomDisplayName}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      couple: { ...config.couple, groomDisplayName: e.target.value },
+                    })
+                  }
+                  className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm text-neutral-900"
+                  placeholder="Ví dụ: Hùng Phát"
+                />
+              </div>
+            );
+
+            const brideDisplayField = (
+              <div key="brideDisplay">
+                <label className="flex items-center justify-between text-xs font-medium text-neutral-700 mb-1">
+                  <span>Tên hiển thị Cô Dâu (trên thiệp) *</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-600 font-semibold">
+                    {isBrideFirst ? 'Vị trí #1 (Trước)' : 'Vị trí #2 (Sau)'}
+                  </span>
+                </label>
+                <input
+                  type="text"
+                  value={config.couple.brideDisplayName}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      couple: { ...config.couple, brideDisplayName: e.target.value },
+                    })
+                  }
+                  className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm text-neutral-900"
+                  placeholder="Ví dụ: Anh Nhi"
+                />
+              </div>
+            );
+
+            const groomFullField = (
+              <div key="groomFull">
+                <label className="block text-xs font-medium text-neutral-700 mb-1">
+                  Họ và tên đầy đủ Chú Rể (phần gia đình) *
+                </label>
+                <input
+                  type="text"
+                  value={config.couple.groomFullName}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      couple: { ...config.couple, groomFullName: e.target.value },
+                    })
+                  }
+                  className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm text-neutral-900"
+                  placeholder="Ví dụ: Văn Hùng Phát"
+                />
+              </div>
+            );
+
+            const brideFullField = (
+              <div key="brideFull">
+                <label className="block text-xs font-medium text-neutral-700 mb-1">
+                  Họ và tên đầy đủ Cô Dâu (phần gia đình) *
+                </label>
+                <input
+                  type="text"
+                  value={config.couple.brideFullName}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      couple: { ...config.couple, brideFullName: e.target.value },
+                    })
+                  }
+                  className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm text-neutral-900"
+                  placeholder="Ví dụ: Nguyễn Huỳnh Anh Nhi"
+                />
+              </div>
+            );
+
+            return (
+              <div className="bg-white p-6 rounded-xl border border-neutral-200 shadow-xs space-y-6">
+                <h3 className="text-sm font-semibold uppercase tracking-wider text-[#710001] border-b pb-2">
+                  Thông tin cô dâu và chú rể
+                </h3>
+
+                {/* Chọn Loại Nghi Lễ (Lễ Vu Quy / Lễ Đính Hôn) */}
+                <div className="p-4 rounded-xl bg-amber-50/60 border border-[#c79a55]/50 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-[#710001]">
+                        Loại nghi lễ &amp; Thứ tự hiển thị Nhà Gái / Nhà Trai
+                      </h4>
+                      <p className="text-[11px] text-neutral-600 mt-0.5">
+                        Chọn loại lễ để tự động sắp xếp thứ tự tên Cô Dâu / Chú Rể, khối Nhà Gái / Nhà Trai và chân dung trên toàn bộ thiệp.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectCeremonyType('vu_quy')}
+                      className={`p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                        isBrideFirst
+                          ? 'bg-white border-[#710001] shadow-sm'
+                          : 'bg-white/60 border-neutral-200 hover:border-[#c79a55]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-sm font-bold text-[#710001]">Lễ Vu Quy</span>
+                        {isBrideFirst && (
+                          <span className="px-2 py-0.5 rounded bg-[#710001] text-white text-[10px] font-bold">
+                            Đang chọn
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs font-semibold text-neutral-800">
+                        Nhà Gái trước — Nhà Trai sau
+                      </p>
+                      <p className="text-[11px] text-neutral-500 mt-1">
+                        Hiển thị: <strong className="text-[#710001]">{config.couple.brideDisplayName} &amp; {config.couple.groomDisplayName}</strong>
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleSelectCeremonyType('dinh_hon')}
+                      className={`p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                        !isBrideFirst
+                          ? 'bg-white border-[#710001] shadow-sm'
+                          : 'bg-white/60 border-neutral-200 hover:border-[#c79a55]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-sm font-bold text-[#710001]">Lễ Đính Hôn</span>
+                        {!isBrideFirst && (
+                          <span className="px-2 py-0.5 rounded bg-[#710001] text-white text-[10px] font-bold">
+                            Đang chọn
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs font-semibold text-neutral-800">
+                        Nhà Trai trước — Nhà Gái sau
+                      </p>
+                      <p className="text-[11px] text-neutral-500 mt-1">
+                        Hiển thị: <strong className="text-[#710001]">{config.couple.groomDisplayName} &amp; {config.couple.brideDisplayName}</strong>
+                      </p>
+                    </button>
+                  </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-neutral-700 mb-1">
-                    Tên hiển thị Cô Dâu (trên thiệp) *
-                  </label>
-                  <input
-                    type="text"
-                    value={config.couple.brideDisplayName}
-                    onChange={(e) =>
-                      setConfig({
-                        ...config,
-                        couple: { ...config.couple, brideDisplayName: e.target.value },
-                      })
-                    }
-                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm text-neutral-900"
-                    placeholder="Ví dụ: Anh Nhi"
-                  />
-                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {isBrideFirst ? brideDisplayField : groomDisplayField}
+                  {isBrideFirst ? groomDisplayField : brideDisplayField}
+                  {isBrideFirst ? brideFullField : groomFullField}
+                  {isBrideFirst ? groomFullField : brideFullField}
 
-                <div>
-                  <label className="block text-xs font-medium text-neutral-700 mb-1">
-                    Họ và tên đầy đủ Chú Rể (phần gia đình) *
-                  </label>
-                  <input
-                    type="text"
-                    value={config.couple.groomFullName}
-                    onChange={(e) =>
-                      setConfig({
-                        ...config,
-                        couple: { ...config.couple, groomFullName: e.target.value },
-                      })
-                    }
-                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm text-neutral-900"
-                    placeholder="Ví dụ: Văn Hùng Phát"
-                  />
-                </div>
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-700 mb-1">
+                      Ngày cưới chính thức * (YYYY-MM-DD)
+                    </label>
+                    <input
+                      type="date"
+                      value={config.couple.weddingDate}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          couple: { ...config.couple, weddingDate: e.target.value },
+                        })
+                      }
+                      className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm text-neutral-900"
+                    />
+                  </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-neutral-700 mb-1">
-                    Họ và tên đầy đủ Cô Dâu (phần gia đình) *
-                  </label>
-                  <input
-                    type="text"
-                    value={config.couple.brideFullName}
-                    onChange={(e) =>
-                      setConfig({
-                        ...config,
-                        couple: { ...config.couple, brideFullName: e.target.value },
-                      })
-                    }
-                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm text-neutral-900"
-                    placeholder="Ví dụ: Nguyễn Huỳnh Anh Nhi"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-neutral-700 mb-1">
-                    Ngày cưới chính thức * (YYYY-MM-DD)
-                  </label>
-                  <input
-                    type="date"
-                    value={config.couple.weddingDate}
-                    onChange={(e) =>
-                      setConfig({
-                        ...config,
-                        couple: { ...config.couple, weddingDate: e.target.value },
-                      })
-                    }
-                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm text-neutral-900"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-neutral-700 mb-1">
-                    Giờ cử hành hôn lễ * (HH:mm)
-                  </label>
-                  <input
-                    type="time"
-                    value={config.couple.weddingTime}
-                    onChange={(e) =>
-                      setConfig({
-                        ...config,
-                        couple: { ...config.couple, weddingTime: e.target.value },
-                      })
-                    }
-                    className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm text-neutral-900"
-                  />
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-700 mb-1">
+                      Giờ cử hành hôn lễ * (HH:mm)
+                    </label>
+                    <input
+                      type="time"
+                      value={config.couple.weddingTime}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          couple: { ...config.couple, weddingTime: e.target.value },
+                        })
+                      }
+                      className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm text-neutral-900"
+                    />
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* TAB 3: COVER */}
           {activeTab === 'cover' && (
@@ -1938,12 +2078,84 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {config.loveStory?.items?.map((item, idx) => (
                   <div
                     key={item.id || idx}
-                    className="p-4 bg-neutral-50 rounded-lg border border-neutral-200 flex flex-col md:flex-row gap-4 items-start"
+                    className="p-4 bg-neutral-50 rounded-lg border border-neutral-200 space-y-4"
                   >
-                    <div className="w-28 shrink-0">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 flex-1 min-w-0">
+                        <div>
+                          <label className="block text-[11px] text-neutral-500 mb-0.5">Năm / Thời gian</label>
+                          <input
+                            type="text"
+                            value={item.year || ''}
+                            onChange={(e) => {
+                              const updated = [...(config.loveStory?.items || [])];
+                              updated[idx].year = e.target.value;
+                              setConfig({
+                                ...config,
+                                loveStory: { ...(config.loveStory as any), items: updated },
+                              });
+                            }}
+                            className="w-full p-2 bg-white border border-neutral-300 rounded text-xs"
+                            placeholder="VD: 2022 (để trống nếu muốn ẩn)"
+                          />
+                        </div>
+
+                        <div className="md:col-span-2">
+                          <label className="block text-[11px] text-neutral-500 mb-0.5">Tiêu đề cột mốc</label>
+                          <input
+                            type="text"
+                            value={item.title}
+                            onChange={(e) => {
+                              const updated = [...(config.loveStory?.items || [])];
+                              updated[idx].title = e.target.value;
+                              setConfig({
+                                ...config,
+                                loveStory: { ...(config.loveStory as any), items: updated },
+                              });
+                            }}
+                            className="w-full p-2 bg-white border border-neutral-300 rounded text-xs font-semibold"
+                            placeholder="Ví dụ: Lần Đầu Gặp Gỡ"
+                          />
+                        </div>
+
+                        <div className="md:col-span-3">
+                          <label className="block text-[11px] text-neutral-500 mb-0.5">Câu chuyện kỷ niệm</label>
+                          <textarea
+                            rows={2}
+                            value={item.description}
+                            onChange={(e) => {
+                              const updated = [...(config.loveStory?.items || [])];
+                              updated[idx].description = e.target.value;
+                              setConfig({
+                                ...config,
+                                loveStory: { ...(config.loveStory as any), items: updated },
+                              });
+                            }}
+                            className="w-full p-2 bg-white border border-neutral-300 rounded text-xs"
+                          ></textarea>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const updated = config.loveStory?.items.filter((_, i) => i !== idx);
+                          setConfig({
+                            ...config,
+                            loveStory: { ...(config.loveStory as any), items: updated || [] },
+                          });
+                        }}
+                        className="p-1.5 text-rose-600 hover:bg-rose-100 rounded shrink-0 cursor-pointer"
+                        title="Xóa cột mốc"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="pt-3 border-t border-neutral-200/80">
                       <ImageFieldWithUpload
                         label="Ảnh kỷ niệm"
-                        sizeHint="600x450 px"
+                        sizeHint="600x800 px (Tỉ lệ 3:4)"
                         value={item.imageUrl || ''}
                         onChange={(url) => {
                           const updated = [...(config.loveStory?.items || [])];
@@ -1957,76 +2169,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         githubToken={githubTokenInput.trim()}
                       />
                     </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 flex-1 w-full">
-                      <div>
-                        <label className="block text-[11px] text-neutral-500 mb-0.5">Năm / Thời gian</label>
-                        <input
-                          type="text"
-                          value={item.year}
-                          onChange={(e) => {
-                            const updated = [...(config.loveStory?.items || [])];
-                            updated[idx].year = e.target.value;
-                            setConfig({
-                              ...config,
-                              loveStory: { ...(config.loveStory as any), items: updated },
-                            });
-                          }}
-                          className="w-full p-2 bg-white border border-neutral-300 rounded text-xs"
-                          placeholder="Ví dụ: 2022"
-                        />
-                      </div>
-
-                      <div className="md:col-span-2">
-                        <label className="block text-[11px] text-neutral-500 mb-0.5">Tiêu đề cột mốc</label>
-                        <input
-                          type="text"
-                          value={item.title}
-                          onChange={(e) => {
-                            const updated = [...(config.loveStory?.items || [])];
-                            updated[idx].title = e.target.value;
-                            setConfig({
-                              ...config,
-                              loveStory: { ...(config.loveStory as any), items: updated },
-                            });
-                          }}
-                          className="w-full p-2 bg-white border border-neutral-300 rounded text-xs font-semibold"
-                          placeholder="Ví dụ: Lần Đầu Gặp Gỡ"
-                        />
-                      </div>
-
-                      <div className="md:col-span-3">
-                        <label className="block text-[11px] text-neutral-500 mb-0.5">Câu chuyện kỷ niệm</label>
-                        <textarea
-                          rows={2}
-                          value={item.description}
-                          onChange={(e) => {
-                            const updated = [...(config.loveStory?.items || [])];
-                            updated[idx].description = e.target.value;
-                            setConfig({
-                              ...config,
-                              loveStory: { ...(config.loveStory as any), items: updated },
-                            });
-                          }}
-                          className="w-full p-2 bg-white border border-neutral-300 rounded text-xs"
-                        ></textarea>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const updated = config.loveStory?.items.filter((_, i) => i !== idx);
-                        setConfig({
-                          ...config,
-                          loveStory: { ...(config.loveStory as any), items: updated || [] },
-                        });
-                      }}
-                      className="p-1.5 text-rose-600 hover:bg-rose-100 rounded self-end md:self-center cursor-pointer"
-                      title="Xóa cột mốc"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
                   </div>
                 ))}
               </div>
@@ -2034,7 +2176,147 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
 
           {/* TAB 5: FAMILIES */}
-          {activeTab === 'families' && (
+          {activeTab === 'families' && (() => {
+            const isBrideFirst = (config.couple.ceremonyType ?? 'vu_quy') === 'vu_quy';
+            const groomFamilyBlock = (
+              <div key="groom-family" className="p-4 bg-neutral-50 rounded-lg border border-neutral-200 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-[#710001]">
+                    Thông tin Nhà Trai
+                  </h4>
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-white border border-neutral-200 text-neutral-600 font-semibold">
+                    {isBrideFirst ? 'Hiển thị #2 (Bên phải / Sau)' : 'Hiển thị #1 (Bên trái / Trước)'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-700 mb-1">
+                      Tiêu đề Nhà Trai
+                    </label>
+                    <input
+                      type="text"
+                      value={config.families.groomFamilyHeading}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          families: { ...config.families, groomFamilyHeading: e.target.value },
+                        })
+                      }
+                      className="w-full p-2.5 bg-white border border-neutral-300 rounded text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-700 mb-1">
+                      Tên Phụ Huynh Nhà Trai (mỗi người một dòng)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={config.families.groomParents.join('\n')}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          families: {
+                            ...config.families,
+                            groomParents: e.target.value.split('\n').filter(Boolean),
+                          },
+                        })
+                      }
+                      className="w-full p-2.5 bg-white border border-neutral-300 rounded text-sm"
+                      placeholder="Ví dụ: Ông Văn Hùng Dũng&#10;Bà Trần Ngọc Giàu"
+                    ></textarea>
+                  </div>
+
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-medium text-neutral-700 mb-1">
+                      Địa chỉ Nhà Trai
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={config.families.groomAddress}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          families: { ...config.families, groomAddress: e.target.value },
+                        })
+                      }
+                      className="w-full p-2.5 bg-white border border-neutral-300 rounded text-sm"
+                    ></textarea>
+                  </div>
+                </div>
+              </div>
+            );
+
+            const brideFamilyBlock = (
+              <div key="bride-family" className="p-4 bg-neutral-50 rounded-lg border border-neutral-200 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-[#710001]">
+                    Thông tin Nhà Gái
+                  </h4>
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-white border border-neutral-200 text-neutral-600 font-semibold">
+                    {isBrideFirst ? 'Hiển thị #1 (Bên trái / Trước)' : 'Hiển thị #2 (Bên phải / Sau)'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-700 mb-1">
+                      Tiêu đề Nhà Gái
+                    </label>
+                    <input
+                      type="text"
+                      value={config.families.brideFamilyHeading}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          families: { ...config.families, brideFamilyHeading: e.target.value },
+                        })
+                      }
+                      className="w-full p-2.5 bg-white border border-neutral-300 rounded text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-700 mb-1">
+                      Tên Phụ Huynh Nhà Gái (mỗi người một dòng)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={config.families.brideParents.join('\n')}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          families: {
+                            ...config.families,
+                            brideParents: e.target.value.split('\n').filter(Boolean),
+                          },
+                        })
+                      }
+                      className="w-full p-2.5 bg-white border border-neutral-300 rounded text-sm"
+                      placeholder="Ví dụ: Ông Nguyễn Văn Quang&#10;Bà Huỳnh Xuân Anh"
+                    ></textarea>
+                  </div>
+
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-medium text-neutral-700 mb-1">
+                      Địa chỉ Nhà Gái
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={config.families.brideAddress}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          families: { ...config.families, brideAddress: e.target.value },
+                        })
+                      }
+                      className="w-full p-2.5 bg-white border border-neutral-300 rounded text-sm"
+                    ></textarea>
+                  </div>
+                </div>
+              </div>
+            );
+
+            return (
             <div className="bg-white p-6 rounded-xl border border-neutral-200 shadow-xs space-y-6">
               <div className="flex items-center justify-between border-b pb-3">
                 <h3 className="text-sm font-semibold uppercase tracking-wider text-[#710001]">
@@ -2054,6 +2336,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   />
                   <span>Hiển thị mục này</span>
                 </label>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-amber-50/70 border border-[#c79a55]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div>
+                  <strong className="text-[#710001]">
+                    Thứ tự hiện tại: {isBrideFirst ? 'Lễ Vu Quy (Nhà Gái trước — Nhà Trai sau)' : 'Lễ Đính Hôn (Nhà Trai trước — Nhà Gái sau)'}
+                  </strong>
+                  <p className="text-[11px] text-neutral-600 mt-0.5">
+                    Bạn có thể chuyển đổi nhanh giữa Lễ Vu Quy và Lễ Đính Hôn tại đây hoặc trong mục Cô dâu &amp; Chú rể.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectCeremonyType('vu_quy')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                      isBrideFirst
+                        ? 'bg-[#710001] text-white border-[#710001]'
+                        : 'bg-white text-neutral-700 border-neutral-300 hover:border-[#710001]'
+                    }`}
+                  >
+                    Lễ Vu Quy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectCeremonyType('dinh_hon')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                      !isBrideFirst
+                        ? 'bg-[#710001] text-white border-[#710001]'
+                        : 'bg-white text-neutral-700 border-neutral-300 hover:border-[#710001]'
+                    }`}
+                  >
+                    Lễ Đính Hôn
+                  </button>
+                </div>
               </div>
 
               {/* General headings */}
@@ -2263,131 +2580,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
 
-              {/* Groom family */}
-              <div className="p-4 bg-neutral-50 rounded-lg border border-neutral-200 space-y-4">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-[#710001]">
-                  Thông tin Nhà Trai
-                </h4>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-medium text-neutral-700 mb-1">
-                      Tiêu đề Nhà Trai
-                    </label>
-                    <input
-                      type="text"
-                      value={config.families.groomFamilyHeading}
-                      onChange={(e) =>
-                        setConfig({
-                          ...config,
-                          families: { ...config.families, groomFamilyHeading: e.target.value },
-                        })
-                      }
-                      className="w-full p-2.5 bg-white border border-neutral-300 rounded text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-neutral-700 mb-1">
-                      Tên Phụ Huynh Nhà Trai (mỗi người một dòng)
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={config.families.groomParents.join('\n')}
-                      onChange={(e) =>
-                        setConfig({
-                          ...config,
-                          families: {
-                            ...config.families,
-                            groomParents: e.target.value.split('\n').filter(Boolean),
-                          },
-                        })
-                      }
-                      className="w-full p-2.5 bg-white border border-neutral-300 rounded text-sm"
-                      placeholder="Ví dụ: Ông Văn Hùng Dũng&#10;Bà Trần Ngọc Giàu"
-                    ></textarea>
-                  </div>
-
-                  <div className="md:col-span-2">
-                    <label className="block text-xs font-medium text-neutral-700 mb-1">
-                      Địa chỉ Nhà Trai
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={config.families.groomAddress}
-                      onChange={(e) =>
-                        setConfig({
-                          ...config,
-                          families: { ...config.families, groomAddress: e.target.value },
-                        })
-                      }
-                      className="w-full p-2.5 bg-white border border-neutral-300 rounded text-sm"
-                    ></textarea>
-                  </div>
-                </div>
-              </div>
-
-              {/* Bride family */}
-              <div className="p-4 bg-neutral-50 rounded-lg border border-neutral-200 space-y-4">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-[#710001]">
-                  Thông tin Nhà Gái
-                </h4>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-medium text-neutral-700 mb-1">
-                      Tiêu đề Nhà Gái
-                    </label>
-                    <input
-                      type="text"
-                      value={config.families.brideFamilyHeading}
-                      onChange={(e) =>
-                        setConfig({
-                          ...config,
-                          families: { ...config.families, brideFamilyHeading: e.target.value },
-                        })
-                      }
-                      className="w-full p-2.5 bg-white border border-neutral-300 rounded text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-neutral-700 mb-1">
-                      Tên Phụ Huynh Nhà Gái (mỗi người một dòng)
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={config.families.brideParents.join('\n')}
-                      onChange={(e) =>
-                        setConfig({
-                          ...config,
-                          families: {
-                            ...config.families,
-                            brideParents: e.target.value.split('\n').filter(Boolean),
-                          },
-                        })
-                      }
-                      className="w-full p-2.5 bg-white border border-neutral-300 rounded text-sm"
-                      placeholder="Ví dụ: Ông Nguyễn Văn Quang&#10;Bà Huỳnh Xuân Anh"
-                    ></textarea>
-                  </div>
-
-                  <div className="md:col-span-2">
-                    <label className="block text-xs font-medium text-neutral-700 mb-1">
-                      Địa chỉ Nhà Gái
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={config.families.brideAddress}
-                      onChange={(e) =>
-                        setConfig({
-                          ...config,
-                          families: { ...config.families, brideAddress: e.target.value },
-                        })
-                      }
-                      className="w-full p-2.5 bg-white border border-neutral-300 rounded text-sm"
-                    ></textarea>
-                  </div>
-                </div>
-              </div>
+              {isBrideFirst ? brideFamilyBlock : groomFamilyBlock}
+              {isBrideFirst ? groomFamilyBlock : brideFamilyBlock}
 
               {/* Decorative images */}
               <div className="p-4 bg-neutral-50 rounded-lg border border-neutral-200 space-y-4">
@@ -2439,7 +2633,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
             </div>
-          )}
+          );
+          })()}
 
           {/* TAB 6: TIMELINE */}
           {activeTab === 'timeline' && (
@@ -2722,6 +2917,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className="w-full p-2.5 bg-neutral-50 border border-neutral-300 rounded text-sm"
                   />
                 </div>
+
+                {/* Transition Couple Photo between Verse and Venue Heading */}
+                <div className="md:col-span-2 p-4 bg-amber-50/50 rounded-lg border border-[#c79a55]/40">
+                  <ImageFieldWithUpload
+                    label="Ảnh cặp đôi chuyển tiếp (hiển thị ngay giữa câu thơ trên & phần Địa điểm tiệc cưới)"
+                    sizeHint="800x1000 px (Khung dọc 4:5)"
+                    value={config.venue.couplePortraitUrl}
+                    onChange={(url) =>
+                      setConfig({
+                        ...config,
+                        venue: { ...config.venue, couplePortraitUrl: url },
+                      })
+                    }
+                    token={token}
+                    githubToken={githubTokenInput.trim()}
+                  />
+                </div>
               </div>
             </div>
           )}
@@ -2747,6 +2959,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   />
                   <span>Hiển thị mục này</span>
                 </label>
+              </div>
+
+              <div className="p-4 bg-amber-50/50 rounded-lg border border-[#c79a55]/40">
+                <ImageFieldWithUpload
+                  label="Ảnh cặp đôi chuyển tiếp (giữa phần câu thơ & tiêu đề Địa điểm tiệc cưới)"
+                  sizeHint="800x1000 px (Khung dọc 4:5)"
+                  value={config.venue.couplePortraitUrl}
+                  onChange={(url) =>
+                    setConfig({
+                      ...config,
+                      venue: { ...config.venue, couplePortraitUrl: url },
+                    })
+                  }
+                  token={token}
+                  githubToken={githubTokenInput.trim()}
+                />
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -2973,21 +3201,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 </div>
 
-                <div className="md:col-span-2 pt-2 border-t border-neutral-100">
-                  <ImageFieldWithUpload
-                    label="Ảnh cặp đôi khu vực bản đồ (Venue Couple Portrait)"
-                    sizeHint="800x600 px (Khung ngang 4:3 hoặc 16:9)"
-                    value={config.venue.couplePortraitUrl}
-                    onChange={(url) =>
-                      setConfig({
-                        ...config,
-                        venue: { ...config.venue, couplePortraitUrl: url },
-                      })
-                    }
-                    token={token}
-                    githubToken={githubTokenInput.trim()}
-                  />
-                </div>
               </div>
 
               {/* Countdown & Calendar settings */}
@@ -4732,6 +4945,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     token={token}
                     githubToken={githubTokenInput.trim()}
                   />
+                </div>
+
+                <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
+                  <div className="font-semibold">Lưu ý khi chia sẻ lên Zalo / Facebook:</div>
+                  <p className="text-[11px] leading-relaxed">
+                    Sau khi bấm <strong>Lưu Thay Đổi</strong>, hệ thống tự động cập nhật thẻ mô tả và ảnh xem trước ngay lập tức. Tuy nhiên Zalo thường lưu bộ nhớ đệm (cache) cho đường link đã từng gửi trước đó; để Zalo tải ngay mô tả mới nhất, hãy gửi kèm đuôi nhỏ như <code className="px-1 py-0.5 bg-white rounded border border-amber-200">?v=2</code> (hoặc <code className="px-1 py-0.5 bg-white rounded border border-amber-200">?moi=1</code>) vào cuối link khi chia sẻ.
+                  </p>
                 </div>
               </div>
             </div>

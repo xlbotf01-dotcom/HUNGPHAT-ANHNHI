@@ -1,5 +1,6 @@
 export interface WeddingConfig {
   couple: {
+    ceremonyType?: 'vu_quy' | 'dinh_hon';
     groomDisplayName: string;
     brideDisplayName: string;
     groomFullName: string;

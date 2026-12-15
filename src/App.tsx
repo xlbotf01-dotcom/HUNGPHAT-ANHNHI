@@ -57,10 +57,18 @@ function applySeoMeta(seo?: WeddingConfig['seo']) {
     const el = document.querySelector<HTMLMetaElement>(selector);
     if (el) el.content = content;
   };
-  setMeta('meta[name="description"]', seo.metaDescription);
-  setMeta('meta[property="og:title"]', seo.socialTitle || seo.pageTitle);
-  setMeta('meta[property="og:description"]', seo.socialDescription || seo.metaDescription);
+  const description = seo.metaDescription || seo.socialDescription;
+  const socialTitle = seo.socialTitle || seo.pageTitle;
+  const socialDescription = seo.socialDescription || seo.metaDescription;
+  setMeta('meta[name="description"]', description);
+  setMeta('meta[property="og:title"]', socialTitle);
+  setMeta('meta[property="og:description"]', socialDescription);
   setMeta('meta[property="og:image"]', seo.socialImageUrl);
+  setMeta('meta[name="twitter:title"]', socialTitle);
+  setMeta('meta[name="twitter:description"]', socialDescription);
+  setMeta('meta[name="twitter:image"]', seo.socialImageUrl);
+  const ogUrl = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+  if (ogUrl) ogUrl.content = window.location.origin + window.location.pathname;
 }
 
 export function App() {
