@@ -99,7 +99,7 @@ export const defaultWeddingConfig: WeddingConfig = {
     "detailsFloralBottomUrl": "/assets/floral-sprig-BhEAsx2y.png"
   },
   "timeline": {
-    "enabled": true,
+    "enabled": false,
     "title": "Lịch trình tiệc cưới",
     "events": [
       {
