@@ -1,4 +1,4 @@
-import { VisitDataStore } from '../types/wedding';
+import { VisitDataStore } from '../types/wedding.js';
 
 export const defaultWeddingVisits: VisitDataStore = {
   "totalVisits": 87,

@@ -145,6 +145,41 @@ export async function syncFileToGitHub(
   return gitHubCommitQueue;
 }
 
+/** Đọc tệp nhị phân (ảnh/nhạc) trực tiếp từ GitHub nếu vừa được upload lên repo nhưng chưa có trong bản build Vercel */
+export async function fetchBinaryFromGitHub(filePathInRepo: string): Promise<Buffer | null> {
+  if (!githubRepo) return null;
+  const cleanPath = filePathInRepo.replace(/^\/+/, '');
+  try {
+    const rawUrl = `https://raw.githubusercontent.com/${githubRepo}/main/${cleanPath}`;
+    const headers: Record<string, string> = { 'User-Agent': 'Wedding-App-CMS' };
+    if (githubToken) headers.Authorization = `Bearer ${githubToken}`;
+    const res = await fetch(rawUrl, { headers });
+    if (res.ok) {
+      const arr = await res.arrayBuffer();
+      if (arr.byteLength > 0) return Buffer.from(arr);
+    }
+  } catch {}
+
+  if (githubToken) {
+    try {
+      const apiUrl = `https://api.github.com/repos/${githubRepo}/contents/${cleanPath}`;
+      const res = await fetch(apiUrl, {
+        headers: {
+          Authorization: `Bearer ${githubToken}`,
+          Accept: 'application/vnd.github.raw+json',
+          'User-Agent': 'Wedding-App-CMS',
+        },
+      });
+      if (res.ok) {
+        const arr = await res.arrayBuffer();
+        if (arr.byteLength > 0) return Buffer.from(arr);
+      }
+    } catch {}
+  }
+
+  return null;
+}
+
 /** Đọc tệp JSON trực tiếp từ GitHub repository nếu có GITHUB_TOKEN */
 async function readFileFromGitHub<T>(filePathInRepo: string, token: string): Promise<T | null> {
   try {

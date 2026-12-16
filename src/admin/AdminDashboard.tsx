@@ -649,6 +649,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const [exportingSource, setExportingSource] = useState(false);
+
+  const handleExportSourceZip = async () => {
+    setExportingSource(true);
+    setSaveMessage(null);
+    try {
+      const res = await fetch('/api/admin/export-source', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Không thể nén và tải source.');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'thiep-cuoi-hung-phat-anh-nhi-source.zip';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setSaveMessage({
+        type: 'success',
+        text: 'Đã nén và tải về trọn bộ Source Code thiệp cưới (.zip) gồm đầy đủ giao diện, hình ảnh, nhạc nền và hiệu ứng!',
+      });
+    } catch (err) {
+      setSaveMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Lỗi tải file source.',
+      });
+    } finally {
+      setExportingSource(false);
+    }
+  };
+
   const handleExportConfig = () => {
     if (!config) return;
     const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
@@ -5063,6 +5099,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onChange={handleImportConfig}
                       />
                     </label>
+                  </div>
+                </div>
+
+                <div className="p-4 bg-gradient-to-r from-[#710001]/5 via-amber-50/70 to-[#710001]/5 rounded-xl border border-[#c79a55]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <span className="text-xs font-bold text-[#710001] block">
+                      3. Nén &amp; Tải toàn bộ Source Code thiệp cưới (.zip)
+                    </span>
+                    <p className="text-[11px] text-neutral-700 leading-relaxed">
+                      Đóng gói đầy đủ toàn bộ mã nguồn giao diện, hiệu ứng mở thiệp, toàn bộ hình ảnh, phông chữ, nhạc nền MP3, lời chúc, RSVP và cấu hình mới nhất vào 1 file <code className="bg-white px-1 py-0.5 rounded border border-neutral-200 text-neutral-800">.zip</code>. Giải nén ra là có thể chạy hoặc đẩy thẳng lên GitHub/Vercel.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {!storageStatus?.isVercel ? (
+                      <button
+                        type="button"
+                        onClick={handleExportSourceZip}
+                        disabled={exportingSource}
+                        className="px-4 py-2.5 bg-[#710001] hover:bg-[#8e1012] disabled:opacity-50 text-white text-xs font-bold rounded-lg shadow-sm transition-colors cursor-pointer flex items-center gap-2"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>{exportingSource ? 'Đang nén toàn bộ Source...' : 'Tải trọn bộ Source (.zip)'}</span>
+                      </button>
+                    ) : (
+                      <a
+                        href={`https://github.com/${storageStatus?.githubRepo || 'xlbotf01-dotcom/HUNGPHAT-ANHNHI'}/archive/refs/heads/main.zip`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-4 py-2.5 bg-[#710001] hover:bg-[#8e1012] text-white text-xs font-bold rounded-lg shadow-sm transition-colors flex items-center gap-2"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>Tải trọn bộ Source từ GitHub (.zip)</span>
+                      </a>
+                    )}
                   </div>
                 </div>
               </div>

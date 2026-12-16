@@ -7,8 +7,11 @@ coverage/
 .env*
 !.env.example
 
-# dữ liệu chạy local (chứa mật khẩu đã mã hóa, RSVP của khách...) - KHÔNG đưa lên GitHub
-/data/
+# Dữ liệu nhạy cảm & lượt truy cập tự động (không để gây xung đột Git)
+/data/*
+!/data/wedding-config.json
+!/data/wedding-wishes.json
+!/data/rsvp-submissions.json
 /uploads/
 .vercel/
 

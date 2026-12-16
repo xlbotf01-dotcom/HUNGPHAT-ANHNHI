@@ -34,7 +34,7 @@ export const CouplePortraits: React.FC<CouplePortraitsProps> = ({ config }) => {
         decoding="async"
         src={portraits.brideImageUrl || '/assets/bride-C0JeWkiv.jpg'}
         onError={(e) => {
-          (e.target as HTMLImageElement).src = '/images/story_wedding_prewedding_1793182916346.jpg';
+          (e.target as HTMLImageElement).src = '/images/hinh-6cf3f3ed.jpg';
         }}
       />
     </figure>

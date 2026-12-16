@@ -39,10 +39,12 @@ import {
   TMP_AUDIO_DIR,
   storageInfo,
   syncFileToGitHub,
+  fetchBinaryFromGitHub,
   githubToken,
   githubRepo,
 } from './storage.js';
 import { injectSeoIntoHtml } from './seoHtml.js';
+import { buildZipBuffer } from './zipExport.js';
 
 dotenv.config();
 
@@ -211,7 +213,7 @@ async function syncIndexHtmlSeo(config: WeddingConfig, explicitToken?: string) {
 async function saveConfig(config: WeddingConfig, explicitToken?: string) {
   await writeJSON('wedding-config', config, explicitToken, 'Đồng bộ cấu hình thiệp cưới vào data/wedding-config.json');
 
-  const tsCode = `import { WeddingConfig } from '../types/wedding';\n\nexport const defaultWeddingConfig: WeddingConfig = ${JSON.stringify(config, null, 2)};\n`;
+  const tsCode = `import { WeddingConfig } from '../types/wedding.js';\n\nexport const defaultWeddingConfig: WeddingConfig = ${JSON.stringify(config, null, 2)};\n`;
   await writeSourceFile(
     'src/data/defaultConfig.ts',
     tsCode,
@@ -237,7 +239,7 @@ async function saveRSVPs(rsvps: RSVPSubmission[], explicitToken?: string) {
     'Cập nhật danh sách xác nhận tham dự (RSVP) [skip ci]'
   );
 
-  const tsCode = `import { RSVPSubmission } from '../types/wedding';\n\nexport const defaultWeddingRsvps: RSVPSubmission[] = ${JSON.stringify(rsvps, null, 2)};\n`;
+  const tsCode = `import { RSVPSubmission } from '../types/wedding.js';\n\nexport const defaultWeddingRsvps: RSVPSubmission[] = ${JSON.stringify(rsvps, null, 2)};\n`;
   await writeSourceFile(
     'src/data/defaultRsvps.ts',
     tsCode,
@@ -261,7 +263,7 @@ async function saveWishes(wishes: WeddingWish[], explicitToken?: string) {
     'Cập nhật danh sách lời chúc yêu thương [skip ci]'
   );
 
-  const tsCode = `import { WeddingWish } from '../types/wedding';\n\nexport const defaultWeddingWishes: WeddingWish[] = ${JSON.stringify(wishes, null, 2)};\n`;
+  const tsCode = `import { WeddingWish } from '../types/wedding.js';\n\nexport const defaultWeddingWishes: WeddingWish[] = ${JSON.stringify(wishes, null, 2)};\n`;
   await writeSourceFile(
     'src/data/defaultWishes.ts',
     tsCode,
@@ -324,8 +326,9 @@ function resolveSafeFile(baseDir: string, fileName: string): string | null {
   return fs.existsSync(resolved) ? resolved : null;
 }
 
-// Phục vụ ảnh từ cả public/images, src/assets/images, uploads và /tmp với caching tối ưu
-app.get('/images/:file', (req: Request, res: Response, next: NextFunction) => {
+// Phục vụ ảnh từ public/images, src/assets/images, /tmp và tự động lấy từ GitHub nếu vừa upload trên container khác
+app.get('/images/:file', async (req: Request, res: Response, next: NextFunction) => {
+  const safeName = path.basename(req.params.file);
   const dirs = [
     PUBLIC_IMAGES_DIR,
     SRC_IMAGES_DIR,
@@ -335,17 +338,31 @@ app.get('/images/:file', (req: Request, res: Response, next: NextFunction) => {
     TMP_UPLOAD_DIR,
   ];
   for (const dir of dirs) {
-    const found = resolveSafeFile(dir, req.params.file);
+    const found = resolveSafeFile(dir, safeName);
     if (found) {
-      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=300, stale-while-revalidate=86400');
       return res.sendFile(found);
     }
+  }
+
+  const remoteBuf =
+    (await fetchBinaryFromGitHub(`public/images/${safeName}`)) ||
+    (await fetchBinaryFromGitHub(`src/assets/images/${safeName}`));
+  if (remoteBuf) {
+    try {
+      if (!fs.existsSync(TMP_IMAGES_DIR)) fs.mkdirSync(TMP_IMAGES_DIR, { recursive: true });
+      const tmpPath = path.join(TMP_IMAGES_DIR, safeName);
+      fs.writeFileSync(tmpPath, remoteBuf);
+      res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=300, stale-while-revalidate=86400');
+      return res.sendFile(tmpPath);
+    } catch {}
   }
   next();
 });
 
-// Phục vụ nhạc từ cả public/audio, src/audio, dist và /tmp với streaming và caching tối ưu
-app.get('/audio/:file', (req: Request, res: Response, next: NextFunction) => {
+// Phục vụ nhạc từ public/audio, src/audio, /tmp và tự động lấy từ GitHub nếu cần
+app.get('/audio/:file', async (req: Request, res: Response, next: NextFunction) => {
+  const safeName = path.basename(req.params.file);
   const dirs = [
     PUBLIC_AUDIO_DIR,
     SRC_AUDIO_DIR,
@@ -355,12 +372,26 @@ app.get('/audio/:file', (req: Request, res: Response, next: NextFunction) => {
     TMP_UPLOAD_DIR,
   ];
   for (const dir of dirs) {
-    const found = resolveSafeFile(dir, req.params.file);
+    const found = resolveSafeFile(dir, safeName);
     if (found) {
-      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=300, stale-while-revalidate=86400');
       res.setHeader('Accept-Ranges', 'bytes');
       return res.sendFile(found);
     }
+  }
+
+  const remoteBuf =
+    (await fetchBinaryFromGitHub(`public/audio/${safeName}`)) ||
+    (await fetchBinaryFromGitHub(`src/audio/${safeName}`));
+  if (remoteBuf) {
+    try {
+      if (!fs.existsSync(TMP_AUDIO_DIR)) fs.mkdirSync(TMP_AUDIO_DIR, { recursive: true });
+      const tmpPath = path.join(TMP_AUDIO_DIR, safeName);
+      fs.writeFileSync(tmpPath, remoteBuf);
+      res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=300, stale-while-revalidate=86400');
+      res.setHeader('Accept-Ranges', 'bytes');
+      return res.sendFile(tmpPath);
+    } catch {}
   }
   next();
 });
@@ -536,6 +567,100 @@ app.get('/api/admin/export-config', requireAdmin, async (_req: Request, res: Res
     res.send(JSON.stringify(config, null, 2));
   } catch {
     res.status(500).json({ error: 'Không thể xuất file cấu hình' });
+  }
+});
+
+// Nén & tải toàn bộ Source Code (giao diện, hình ảnh, nhạc, hiệu ứng, cấu hình mới nhất) thành file .zip
+app.get('/api/admin/export-source', requireAdmin, async (_req: Request, res: Response) => {
+  try {
+    if (process.env.VERCEL) {
+      return res.status(400).json({
+        error:
+          'Trên Vercel giới hạn dung lượng tải trực tiếp tối đa 4.5MB. Hãy bấm "Đồng bộ GitHub ngay" rồi tải ZIP trực tiếp từ GitHub, hoặc tải trực tiếp từ bản preview/local.',
+      });
+    }
+
+    const rootDir = process.cwd();
+    const excludeTopDirs = new Set(['node_modules', 'dist', '.git', '.vercel', 'uploads']);
+    const excludeFiles = new Set(['.env', '.env.local', '.env.production', 'data/admin-auth.json']);
+    const fileMap = new Map<string, Buffer>();
+
+    const walkDir = (dir: string, relBase = '') => {
+      const items = fs.readdirSync(dir, { withFileTypes: true });
+      for (const item of items) {
+        const relPath = relBase ? `${relBase}/${item.name}` : item.name;
+        const fullPath = path.join(dir, item.name);
+        if (item.isDirectory()) {
+          if (!relBase && excludeTopDirs.has(item.name)) continue;
+          if (item.name === '.git' || item.name === 'node_modules') continue;
+          walkDir(fullPath, relPath);
+        } else if (item.isFile()) {
+          if (excludeFiles.has(relPath) || item.name === '.DS_Store') continue;
+          fileMap.set(relPath, fs.readFileSync(fullPath));
+        }
+      }
+    };
+
+    walkDir(rootDir);
+
+    // Đảm bảo dữ liệu mới nhất (cấu hình, lời chúc, RSVP, lượt truy cập & index.html SEO) được ghi vào gói source
+    const [config, wishes, rsvps, visits] = await Promise.all([
+      getConfig(true),
+      getWishes(true),
+      getRSVPs(true),
+      getVisits(true),
+    ]);
+
+    fileMap.set('data/wedding-config.json', Buffer.from(JSON.stringify(config, null, 2), 'utf-8'));
+    fileMap.set(
+      'src/data/defaultConfig.ts',
+      Buffer.from(
+        `import { WeddingConfig } from '../types/wedding.js';\n\nexport const defaultWeddingConfig: WeddingConfig = ${JSON.stringify(config, null, 2)};\n`,
+        'utf-8'
+      )
+    );
+    fileMap.set('data/wedding-wishes.json', Buffer.from(JSON.stringify(wishes, null, 2), 'utf-8'));
+    fileMap.set(
+      'src/data/defaultWishes.ts',
+      Buffer.from(
+        `import { WeddingWish } from '../types/wedding.js';\n\nexport const defaultWeddingWishes: WeddingWish[] = ${JSON.stringify(wishes, null, 2)};\n`,
+        'utf-8'
+      )
+    );
+    fileMap.set('data/rsvp-submissions.json', Buffer.from(JSON.stringify(rsvps, null, 2), 'utf-8'));
+    fileMap.set(
+      'src/data/defaultRsvps.ts',
+      Buffer.from(
+        `import { RSVPSubmission } from '../types/wedding.js';\n\nexport const defaultWeddingRsvps: RSVPSubmission[] = ${JSON.stringify(rsvps, null, 2)};\n`,
+        'utf-8'
+      )
+    );
+    fileMap.set('data/wedding-visits.json', Buffer.from(JSON.stringify(visits, null, 2), 'utf-8'));
+    fileMap.set(
+      'src/data/defaultVisits.ts',
+      Buffer.from(
+        `import { VisitDataStore } from '../types/wedding.js';\n\nexport const defaultWeddingVisits: VisitDataStore = ${JSON.stringify(visits, null, 2)};\n`,
+        'utf-8'
+      )
+    );
+
+    const rawIndex = fileMap.get('index.html')?.toString('utf-8');
+    if (rawIndex) {
+      fileMap.set('index.html', Buffer.from(injectSeoIntoHtml(rawIndex, config), 'utf-8'));
+    }
+
+    const entries = Array.from(fileMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, data]) => ({ name, data }));
+
+    const zipBuffer = buildZipBuffer(entries);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="thiep-cuoi-hung-phat-anh-nhi-source.zip"');
+    res.setHeader('Content-Length', String(zipBuffer.length));
+    res.send(zipBuffer);
+  } catch (err) {
+    console.error('Lỗi đóng gói source ZIP:', err);
+    res.status(500).json({ error: 'Không thể nén file source. Vui lòng thử lại.' });
   }
 });
 
@@ -1046,7 +1171,7 @@ app.post('/api/admin/sync-github', requireAdmin, async (req: Request, res: Respo
       syncFileToGitHub(
         'src/data/defaultConfig.ts',
         Buffer.from(
-          `import { WeddingConfig } from '../types/wedding';\n\nexport const defaultWeddingConfig: WeddingConfig = ${JSON.stringify(config, null, 2)};\n`,
+          `import { WeddingConfig } from '../types/wedding.js';\n\nexport const defaultWeddingConfig: WeddingConfig = ${JSON.stringify(config, null, 2)};\n`,
           'utf-8'
         ),
         'Đồng bộ src/data/defaultConfig.ts từ Admin CMS',
@@ -1061,7 +1186,7 @@ app.post('/api/admin/sync-github', requireAdmin, async (req: Request, res: Respo
       syncFileToGitHub(
         'src/data/defaultWishes.ts',
         Buffer.from(
-          `import { WeddingWish } from '../types/wedding';\n\nexport const defaultWeddingWishes: WeddingWish[] = ${JSON.stringify(wishes, null, 2)};\n`,
+          `import { WeddingWish } from '../types/wedding.js';\n\nexport const defaultWeddingWishes: WeddingWish[] = ${JSON.stringify(wishes, null, 2)};\n`,
           'utf-8'
         ),
         'Đồng bộ src/data/defaultWishes.ts từ Admin CMS',
@@ -1076,7 +1201,7 @@ app.post('/api/admin/sync-github', requireAdmin, async (req: Request, res: Respo
       syncFileToGitHub(
         'src/data/defaultRsvps.ts',
         Buffer.from(
-          `import { RSVPSubmission } from '../types/wedding';\n\nexport const defaultWeddingRsvps: RSVPSubmission[] = ${JSON.stringify(rsvps, null, 2)};\n`,
+          `import { RSVPSubmission } from '../types/wedding.js';\n\nexport const defaultWeddingRsvps: RSVPSubmission[] = ${JSON.stringify(rsvps, null, 2)};\n`,
           'utf-8'
         ),
         'Đồng bộ src/data/defaultRsvps.ts từ Admin CMS',
@@ -1091,7 +1216,7 @@ app.post('/api/admin/sync-github', requireAdmin, async (req: Request, res: Respo
       syncFileToGitHub(
         'src/data/defaultVisits.ts',
         Buffer.from(
-          `import { VisitDataStore } from '../types/wedding';\n\nexport const defaultWeddingVisits: VisitDataStore = ${JSON.stringify(visits, null, 2)};\n`,
+          `import { VisitDataStore } from '../types/wedding.js';\n\nexport const defaultWeddingVisits: VisitDataStore = ${JSON.stringify(visits, null, 2)};\n`,
           'utf-8'
         ),
         'Đồng bộ src/data/defaultVisits.ts từ Admin CMS [skip ci]',

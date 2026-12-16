@@ -1,4 +1,4 @@
-import { WeddingWish } from '../types/wedding';
+import { WeddingWish } from '../types/wedding.js';
 
 export const defaultWeddingWishes: WeddingWish[] = [
   {

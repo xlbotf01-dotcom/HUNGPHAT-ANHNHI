@@ -92,7 +92,7 @@ export const VenueSection: React.FC<VenueSectionProps> = ({ config }) => {
   const safeDirectionsUrl =
     normalizeDirectionsUrl(venue.directionsUrl) ||
     buildFallbackDirectionsUrl(safeMapEmbed, venue.venueAddress);
-  const portraitSrc = venue.couplePortraitUrl || '/images/story_wedding_prewedding_1793182916346.jpg';
+  const portraitSrc = venue.couplePortraitUrl || '/images/hinh-6cf3f3ed.jpg';
 
   return (
     <section className="address-section relative py-16 px-4 md:px-8 bg-[#fffaf5] text-[#421212] overflow-hidden" aria-labelledby="address-title">
@@ -117,7 +117,7 @@ export const VenueSection: React.FC<VenueSectionProps> = ({ config }) => {
               const img = e.target as HTMLImageElement;
               if (!img.dataset.fallbackApplied) {
                 img.dataset.fallbackApplied = '1';
-                img.src = '/images/story_wedding_prewedding_1793182916346.jpg';
+                img.src = '/images/hinh-6cf3f3ed.jpg';
               }
             }}
           />
