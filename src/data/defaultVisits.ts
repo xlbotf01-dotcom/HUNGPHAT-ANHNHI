@@ -1,53 +1,27 @@
 import { VisitDataStore } from '../types/wedding';
 
 export const defaultWeddingVisits: VisitDataStore = {
-  "totalVisits": 90,
+  "totalVisits": 87,
   "byDate": {
     "2026-12-13": 1,
     "2026-12-14": 47,
-    "2026-12-15": 42
+    "2026-12-15": 38,
+    "2026-12-16": 1
   },
   "byMonth": {
-    "2026-12": 90
+    "2026-12": 87
   },
   "byYear": {
-    "2026": 90
+    "2026": 87
   },
   "recentVisits": [
     {
-      "id": "v-1797342322288-4dym",
-      "timestamp": "2026-12-15T13:45:22.094Z",
-      "date": "2026-12-15",
+      "id": "v-1797419091094-zw9o",
+      "timestamp": "2026-12-16T11:04:50.859Z",
+      "date": "2026-12-16",
       "month": "2026-12",
       "year": "2026",
-      "page": "/",
-      "device": "desktop"
-    },
-    {
-      "id": "v-1797342213576-w6ki",
-      "timestamp": "2026-12-15T13:43:33.336Z",
-      "date": "2026-12-15",
-      "month": "2026-12",
-      "year": "2026",
-      "page": "/",
-      "device": "desktop"
-    },
-    {
-      "id": "v-1797341217798-6l1d",
-      "timestamp": "2026-12-15T13:26:57.557Z",
-      "date": "2026-12-15",
-      "month": "2026-12",
-      "year": "2026",
-      "page": "/",
-      "device": "desktop"
-    },
-    {
-      "id": "v-1797341181328-xafl",
-      "timestamp": "2026-12-15T13:26:21.095Z",
-      "date": "2026-12-15",
-      "month": "2026-12",
-      "year": "2026",
-      "page": "/",
+      "page": "/admin",
       "device": "desktop"
     },
     {
@@ -458,6 +432,33 @@ export const defaultWeddingVisits: VisitDataStore = {
     {
       "id": "v-1797251735261-q2jt",
       "timestamp": "2026-12-14T12:35:35.123Z",
+      "date": "2026-12-14",
+      "month": "2026-12",
+      "year": "2026",
+      "page": "/",
+      "device": "desktop"
+    },
+    {
+      "id": "v-1797251671165-4ol8",
+      "timestamp": "2026-12-14T12:34:30.844Z",
+      "date": "2026-12-14",
+      "month": "2026-12",
+      "year": "2026",
+      "page": "/admin",
+      "device": "desktop"
+    },
+    {
+      "id": "v-1797251576111-eknr",
+      "timestamp": "2026-12-14T12:32:55.901Z",
+      "date": "2026-12-14",
+      "month": "2026-12",
+      "year": "2026",
+      "page": "/",
+      "device": "desktop"
+    },
+    {
+      "id": "v-1797251469165-d0zf",
+      "timestamp": "2026-12-14T12:31:08.908Z",
       "date": "2026-12-14",
       "month": "2026-12",
       "year": "2026",
