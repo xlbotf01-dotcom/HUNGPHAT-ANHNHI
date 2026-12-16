@@ -106,7 +106,7 @@ export const defaultWeddingConfig: WeddingConfig = {
         "id": "1",
         "time": "10:30",
         "title": "Đón tiếp quan khách",
-        "description": "Đón tiếp quan khách và chụp ảnh lưu niệm cùng cô dâu chú rể",
+        "description": "Đón tiếp quan khách và chụp ảnh cùng cô dâu chú rể",
         "enabled": true
       },
       {
